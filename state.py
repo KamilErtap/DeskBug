@@ -1,5 +1,6 @@
 """UI-independent needs and presentation preferences."""
 from dataclasses import dataclass, asdict
+from eggs import DEFAULT_INCUBATION_SECONDS
 from persistence import data_directory, read_json, write_json
 
 def bounded(value, default, low=0, high=100):
@@ -32,6 +33,7 @@ class Settings:
     web_visible: bool = True
     pet_visible: bool = True
     rendering_mode: str = "desktop"
+    starter_incubation_seconds: int = DEFAULT_INCUBATION_SECONDS
 
     @classmethod
     def load(cls, path=None):
@@ -39,7 +41,8 @@ class Settings:
         return cls(bounded(data.get('animation_speed'),100,50,150),
                    data.get('web_visible') if isinstance(data.get('web_visible'), bool) else True,
                    data.get('pet_visible') if isinstance(data.get('pet_visible'), bool) else True,
-                   data.get('rendering_mode') if data.get('rendering_mode') in ('desktop', 'overlay') else 'desktop')
+                   data.get('rendering_mode') if data.get('rendering_mode') in ('desktop', 'overlay') else 'desktop',
+                   bounded(data.get('starter_incubation_seconds'),DEFAULT_INCUBATION_SECONDS,1,604800))
 
     def save(self, path=None):
         return write_json(path or data_directory() / 'settings.json', asdict(self))

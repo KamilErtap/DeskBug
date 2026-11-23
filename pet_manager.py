@@ -2,12 +2,14 @@
 from copy import deepcopy
 from pathlib import Path
 from persistence import data_directory, read_json
-from state import bounded
+from state import bounded, Settings
+from eggs import utc_now, validate_incubation
+from incubation import EggNursery
 from pet import Pet, WEBBY_ID, WEBBY_ORIGIN
 from pet_storage import PetCollectionStore, SCHEMA_VERSION
 
 class PetManager:
-    def __init__(self,directory=None):
+    def __init__(self,directory=None, *, clock=utc_now, incubation_seconds=None):
         self.directory=Path(directory) if directory is not None else data_directory()
         self.store=PetCollectionStore(self.directory/'pets.json')
         data=self.store.load()
@@ -17,6 +19,8 @@ class PetManager:
         self._root=data
         self._pets={record['id']:Pet.from_record(record) for record in data['pets']}
         self._selected_id=data['selected_pet_id']
+        duration=Settings.load(self.directory/'settings.json').starter_incubation_seconds if incubation_seconds is None else incubation_seconds
+        self.nursery=EggNursery(self,clock,duration)
         # Persist migration/recovery once, never re-import over a valid collection.
         if self.store.status not in ('loaded','future-schema'):
             self.save()
@@ -64,6 +68,28 @@ class PetManager:
             self._root=data
             return True
         return False
+
+    def _commit_incubation(self, document, pet=None):
+        previous=deepcopy(self._root)
+        if pet is not None:
+            if pet.id in self._pets:
+                raise ValueError('Hatch pet identity already exists')
+            self._pets[pet.id]=pet
+        try:
+            validate_incubation(document,self.pets)
+            self._root['incubation']=deepcopy(document)
+            if not self.save():
+                raise OSError('Could not save incubation. Please try again.')
+        except Exception:
+            self._root=previous
+            if pet is not None:self._pets.pop(pet.id,None)
+            raise
+
+    def claim_starter_egg(self):
+        return self.nursery.claim_starter()
+
+    def hatch_egg(self, egg_id):
+        return self.nursery.hatch(egg_id)
 
     def create(self,species,name):
         pet=Pet.create(species,name)

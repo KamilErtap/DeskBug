@@ -7,11 +7,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QProgressBar,
     QSystemTrayIcon,
-    QMenu, QCheckBox, QComboBox, QSlider, QDialog, QButtonGroup, QScrollArea, QFrame
+    QMenu, QCheckBox, QComboBox, QTabWidget, QSlider, QDialog, QButtonGroup, QScrollArea, QFrame
 )
 
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from state import PetState, Settings
+from egg_panel import EggsPanel
 from evolution import SPECIALIZATIONS, SPECIALIZATION_BY_KEY
 from PySide6.QtGui import (
     QIcon,
@@ -87,7 +88,10 @@ class PetPanel(QWidget):
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         content = QWidget()
         scroll.setWidget(content)
-        outer.addWidget(scroll)
+        self.tabs=QTabWidget()
+        self.tabs.setStyleSheet('QTabWidget::pane { border: none; } QTabBar::tab { padding: 9px 22px; color: #a99ab4; background: #24202b; } QTabBar::tab:selected { color: #e3d4ed; background: #352c40; border-bottom: 2px solid #b79acd; }')
+        self.tabs.addTab(scroll,'Webby')
+        outer.addWidget(self.tabs)
         layout = QVBoxLayout(content)
         layout.setSpacing(9)
         layout.setContentsMargins(20, 18, 20, 18)
@@ -223,9 +227,17 @@ class PetPanel(QWidget):
         self.needs_timer = QTimer(self)
         self.needs_timer.timeout.connect(self.update_needs)
         self.needs_timer.start(60000)
-        self.resize(344, min(content.sizeHint().height()+4, self.screen().availableGeometry().height()-48))
+        self.eggs_panel=EggsPanel(spider.pet_manager if spider else None,self)
+        self.tabs.addTab(self.eggs_panel,'Eggs')
+        self._webby_panel_height=content.sizeHint().height()+36
+        self._resize_for_tab(0)
+        self.tabs.currentChanged.connect(self._resize_for_tab)
 
     
+    def _resize_for_tab(self,index):
+        height=self._webby_panel_height if index==0 else 520
+        self.resize(344,min(height,self.screen().availableGeometry().height()-48))
+
     @property
     def food(self): return self.state.food
     @food.setter
@@ -311,6 +323,7 @@ class PetPanel(QWidget):
         self.update_progression()
 
     def stop_resources(self):
+        self.eggs_panel.stop()
         self.needs_timer.stop()
         self.xp_timer.stop()
         for animation in self.bar_animations.values():

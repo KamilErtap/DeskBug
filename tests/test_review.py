@@ -175,6 +175,7 @@ class TimedApplication(QApplication):
   def verify():
    assert not panel.needs_timer.isActive()
    assert not panel.xp_timer.isActive()
+   assert not panel.eggs_panel.timer.isActive()
    assert not panel.spider.timer.isActive()
    assert not panel.spider.desktop_layer.timer.isActive()
    assert not log.handlers

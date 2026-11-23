@@ -30,6 +30,9 @@ Rotating diagnostics live in `deskbug.log` in the same directory (512 KiB, two b
 - `pet_manager.py`: collection ownership, legacy import, CRUD/selection and the needs adapter.
 - `pet_storage.py`: schema validation, atomic collection persistence, backup recovery.
 - `species.py`: extensible metadata definitions; only the spider has a renderer.
+- `eggs.py`: immutable egg records, UTC timing, and relationship validation.
+- `incubation.py`: starter claim, observation, and hatch domain operations.
+- `egg_panel.py`: nursery tab, egg cards and visible-only refresh lifecycle.
 - `behavior.py`: deterministic movement, heading interpolation and stable web keys.
 - `state.py`: UI-independent needs and validated preferences.
 - `progression.py`: XP, evolution unlocks, and compatible progression saves.
@@ -46,7 +49,7 @@ No new runtime dependency was added. Prefer small changes and keep simulation ca
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py
+.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py eggs.py incubation.py egg_panel.py
 ```
 
 Tests isolate saves in temporary directories and use Qt's offscreen platform with mocked desktop icons. They cover progression, malformed saves, settings validation, movement bounds, needs, sleep recovery, duplicate webs, icon removal/rebinding, and rendering. Offscreen rendering may need an explicitly registered system font because the offscreen Windows backend does not discover fonts in some environments.
@@ -216,3 +219,42 @@ Qt now initializes OLE and DPI before the automation package loads. Qt 6's norma
 Regression tests assert that importing main/desktop_icons loads no pywinauto/pythoncom/comtypes, automation is rejected before QApplication or from worker threads, the lazy factory forwards the same win32 backend, and the STA policy is idempotent. On Windows, a fresh offscreen subprocess also imports the real installed pywinauto and verifies a balanced OleInitialize/OleUninitialize call succeeds. It creates no visible widgets and performs no desktop enumeration. Existing 125% coordinate and layering tests remain unchanged.
 
 Live Windows checks still required: launch `python main.py` normally at 125%, confirm both original Qt warnings are absent, then check icon-center alignment, silk/nest placement, click-through, Desktop/Overlay switching, and scaling/monitor changes. Offscreen Qt does not exercise the native Windows platform plugin's DPI negotiation. The physical-coordinate / Qt devicePixelRatio conversion is unchanged, but live alignment must be rechecked because Qt can now successfully own the intended Per-Monitor V2 context. If a host/IDE or third-party package initializes MTA or DPI awareness **before** DeskBug starts, changing sys.coinit_flags cannot undo it: use a fresh interpreter and inspect that earlier initialization rather than suppressing the diagnostic. Running the desktop-icons diagnostic requires an interactive Windows session and should use the same virtual environment.
+
+
+## Phase 3.2: egg incubation and explicit hatching
+
+Continue on `feature/pet-ecosystem`. Open the tray panel and choose **Eggs**. The nursery starts empty on both new and existing installations. Click **Claim Starter Egg** to receive exactly one Common/moss caterpillar egg for this saved collection. Nothing is silently granted. The default incubation is **120 seconds**. The progress bar and remaining time update every five seconds only while this tab is visible; opening it recalculates offline progress immediately. There is no background incubation thread or high-frequency timer.
+
+When ready, the card offers **Hatch**. Until clicked, the egg remains ready indefinitely. Hatching creates **Moss**, a caterpillar stored in PetManager, and marks the card Hatched. Webby remains the only desktop creature and the selected pet is not changed. Caterpillar behavior/sprites, multi-pet rendering, breeding and Phase 3.3 are not implemented. The Webby tab retains movement, care, evolution, webs/nest, settings and Desktop/Overlay behavior. The separate nursery tab keeps the management panel compact and scrollable on short screens.
+
+### Configuring incubation
+
+`settings.json` supports `starter_incubation_seconds` (integer 1–604800, default 120). Change this value in the LocalAppData DeskBug settings file **while DeskBug is closed**, preserving the other keys. It affects only eggs claimed afterward; each egg retains its own saved duration. There is no incubation-duration control in the player UI yet. Tests/developer integrations can supply `PetManager(directory, clock=..., incubation_seconds=...)` without changing any real settings. Gameplay uses the normal aware UTC clock.
+
+### Egg records and transaction safety
+
+Eggs use a versioned `incubation` namespace **inside the existing `pets.json` collection**:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Egg schema version 1 (independent of collection schema 1) |
+| `starter_claimed` | Persistent one-time claim flag |
+| `eggs` | Validated egg records |
+
+Each egg stores its unique UUID, registered `species_id`, aware UTC `created_at`, incubation duration in seconds, status (`incubating`, `ready`, `hatched`), optional rarity/visual variant, optional linked pet UUID, and an observed elapsed-time floor. Unknown record metadata is retained. Existing Phase 3.1 collections without the namespace are valid and represent an empty nursery. Merely loading them does not create an egg or a claim flag. The three original legacy files remain read-only migration sources, and no destructive migration or separate egg file is required.
+
+A starter has a deterministic egg UUID and persistent claim marker, so repeated clicks/restarts return the same egg. A hatch pet UUID is deterministically derived from its egg UUID. The manager commits the new pet **and** the egg's hatched/link state in one atomic collection replacement. It never calls a separately-persisting pet creation operation followed by a second egg save. Repeated Hatch calls return the linked pet. Normal failed saves roll back both in-memory changes. Interruption before replacement leaves the old state; interruption after replacement leaves the whole committed pair. Even an uncertain successful-write result reuses the same pet identity on retry. This guarantee assumes one DeskBug process, as with previous phases; concurrent writers remain unsupported.
+
+The existing unique staging files, disk flush, validated previous-state backup, corrupt-byte archives, future collection schema protection and no-op save detection all apply to eggs. Known egg-schema validation also runs on collection/backup reads and writes, including species, IDs, timestamps, claim uniqueness and pet links. Higher future egg schemas are preserved opaquely; nursery actions are disabled rather than resetting that namespace. Other pet data can still be saved without changing it.
+
+### Clock and recovery policy
+
+Elapsed time is a pure calculation from aware UTC timestamps. Timezone-offset timestamps normalize to UTC. Invalid/naive timestamps and invalid durations are rejected, never converted into an instantly ready egg. Negative elapsed time clamps to zero; saved observed progress is a floor, so a backward clock change cannot undo already observed incubation. Ready and hatched states never regress. A forward clock jump can complete incubation: the app uses the local wall clock and cannot distinguish an intentional clock adjustment from a legitimate offline interval without an external trusted clock. No network time service is used. Offline elapsed time during a backward clock jump cannot be recovered until wall time catches up, beyond the saved progress floor.
+
+Malformed primary saves, including invalid egg timestamps or relationships, recover from the last validated backup while preserving the broken file's exact bytes. Because eggs and pets share a transaction, recovery restores their relationship together. The backup is the previous distinct committed snapshot, so recent updates can roll back. If both snapshots are unusable, the existing legacy fallback can recover Webby but cannot reconstruct later collection-only eggs/pets/claims; corrupted evidence is retained. One-time-claim persistence cannot survive complete loss/replacement of the saved state. No healthy collection is reset to add the starter egg.
+
+### Tests and Windows verification
+
+Run the full unittest command above. Egg tests use injected clocks and temporary directories (no sleeping or live desktop enumeration). They cover timing boundaries, offline time, UTC offsets, backward clock changes and progress floors, invalid timestamps/durations/species, explicit hatch gating, claim uniqueness, duplicate records, repeated/restarted hatch calls, failed claim/hatch rollback, interrupted/uncertain saves before/after replacement, backup recovery, legacy file preservation, future nested schemas, configuration, UI states and refresh-timer cleanup. The existing Windows COM/DPI, desktop-layering, animation, progression, migration and shutdown suites remain in the regression run.
+
+Live Windows checks remain focused: confirm the new tab and cards fit at 125% (and on a short screen), claim once, close/reopen after two minutes, explicitly hatch once, restart and confirm the Hatched card plus exactly one visible Webby. Check Hatch/claim retry feedback if the data folder is temporarily unwritable using a disposable profile, and confirm Desktop/Overlay, icon alignment and click-through remain unchanged. Automated offscreen tests do not establish native Windows composition or actual monitor scaling. No real saves are opened or modified during development tests.

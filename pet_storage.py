@@ -10,6 +10,7 @@ import tempfile
 from uuid import uuid4
 from persistence import decode_save, log
 from pet import Pet, WEBBY_ID, WEBBY_ORIGIN
+from eggs import validate_incubation, EGG_SCHEMA_VERSION
 
 SCHEMA_VERSION = 1
 
@@ -32,6 +33,14 @@ def validate_collection(data):
         raise ValueError('Collection must contain exactly one default Webby')
     if data.get('default_pet_id') != WEBBY_ID or data.get('selected_pet_id') not in identifiers:
         raise ValueError('Invalid default or selected pet')
+    if 'incubation' in data:
+        nursery=data['incubation']
+        if not isinstance(nursery,dict) or type(nursery.get('schema_version')) is not int:
+            raise ValueError('Invalid incubation schema')
+        # Higher nested schemas remain opaque/preserved, so older versions can
+        # keep Webby running without downgrading newer egg data.
+        if nursery['schema_version'] <= EGG_SCHEMA_VERSION:
+            validate_incubation(nursery,pets)
     return deepcopy(data)
 
 
