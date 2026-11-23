@@ -3,13 +3,46 @@ from state import bounded
 from evolution import stage_for_level, SPECIALIZATION_BY_KEY
 
 class Progression:
-    def __init__(self, save_file=None):
+    def __init__(self, save_file=None, *, pet=None, save_callback=None):
+        self._pet = pet
+        self._save_callback = save_callback
         self.save_file = save_file or data_directory() / 'progress.json'
-        self.level = 1
-        self.xp = 0
-        self.specialization = None
+        self._level = 1
+        self._xp = 0
+        self._specialization = None
         self._saved_data = {}
-        self.load()
+        if self._pet is None:
+            self.load()
+
+    @property
+    def level(self):
+        return self._pet.level if self._pet is not None else self._level
+    @level.setter
+    def level(self,value):
+        if self._pet is not None:
+            self._pet.level=value
+        else:
+            self._level=value
+
+    @property
+    def xp(self):
+        return self._pet.xp if self._pet is not None else self._xp
+    @xp.setter
+    def xp(self,value):
+        if self._pet is not None:
+            self._pet.xp=value
+        else:
+            self._xp=value
+
+    @property
+    def specialization(self):
+        return self._pet.evolution_state.get('specialization') if self._pet is not None else self._specialization
+    @specialization.setter
+    def specialization(self,value):
+        if self._pet is not None:
+            self._pet.evolution_state['specialization']=value
+        else:
+            self._specialization=value
 
     def required_xp(self):
         return 50 + (self.level - 1) * 25
@@ -31,6 +64,8 @@ class Progression:
         return leveled
 
     def save(self):
+        if self._pet is not None:
+            return self._save_callback() if self._save_callback is not None else False
         data = dict(self._saved_data)
         data.update(level=self.level, xp=self.xp)
         if self.specialization is not None:
@@ -41,6 +76,8 @@ class Progression:
         return False
 
     def load(self):
+        if self._pet is not None:
+            return
         data = read_json(self.save_file)
         self._saved_data = dict(data)
         self.specialization = data.get("specialization")

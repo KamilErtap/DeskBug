@@ -1,5 +1,8 @@
 
 import sys
+from windows_startup import configure_gui_com
+
+configure_gui_com()  # Before any dependency can import pythoncom/comtypes.
 import math
 import random
 import signal
@@ -16,8 +19,9 @@ from PySide6.QtGui import QPainter, QColor, QPen, QCursor
 from desktop_icons import get_desktop_icons
 from pet_panel import setup_pet_tray
 from progression import Progression
-from persistence import data_directory, read_json, write_json, configure_logging, close_logging, log
-from state import Settings, PetState
+from persistence import data_directory, configure_logging, close_logging, log
+from state import Settings
+from pet_manager import PetManager, PetNeeds
 from behavior import turn_towards, step_towards
 from webs import connect_web
 from graphics import draw_webs, draw_home, draw_spider
@@ -55,7 +59,10 @@ class Spider(QWidget):
         self.target_y = self.y
 
         self.settings = Settings.load()
-        self.state = PetState.load()
+        self.pet_manager = PetManager()
+        # Selection is data-only in Phase 3.1; only the default Webby is rendered.
+        self.pet = self.pet_manager.default_pet
+        self.state = PetNeeds(self.pet, self.pet_manager.save)
         self.heading = -90.0
         self.speed = 2.2
         self._animation_time = time.monotonic()
@@ -73,7 +80,7 @@ class Spider(QWidget):
         self.max_web_edges = 25
 
         # Gelisim sistemi
-        self.progression = Progression()
+        self.progression = Progression(pet=self.pet, save_callback=self.pet_manager.save)
         self.character = CharacterAnimation(self.progression.level)
     
         self.load_icons()
@@ -97,12 +104,13 @@ class Spider(QWidget):
     
     def load_home(self):
         self.home_file = data_directory() / "home.json"
-        self.home_name = read_json(self.home_file).get("home_name")
+        self.home_name = self.pet.habitat.get("home_name")
         self.home_icon = next((icon for icon in self.desktop_icons if icon['name'] == self.home_name), None)
         if self.home_name is None and self.desktop_icons:
             self.home_icon = random.choice(self.desktop_icons)
             self.home_name = self.home_icon['name']
-            write_json(self.home_file, {'home_name': self.home_name})
+            self.pet.habitat['home_name'] = self.home_name
+            self.pet_manager.save()
 
     def refresh_environment(self):
         screen = QApplication.primaryScreen()

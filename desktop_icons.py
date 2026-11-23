@@ -2,7 +2,27 @@
 import ctypes
 from ctypes import wintypes
 
-from pywinauto import Desktop
+from windows_startup import configure_gui_com
+
+configure_gui_com()
+
+
+def Desktop(*args, **kwargs):
+    """Lazy factory: let QApplication initialize OLE and DPI before pywinauto.
+
+    Keep this narrow factory patchable for existing read-only Explorer tests.
+    Never import pywinauto at module scope: its import changes process DPI.
+    """
+    from PySide6.QtWidgets import QApplication
+    from PySide6.QtCore import QThread
+    app = QApplication.instance()
+    if not isinstance(app, QApplication):
+        raise RuntimeError('Create QApplication before inspecting desktop icons')
+    if QThread.currentThread() != app.thread():
+        raise RuntimeError('Desktop icon integration must run on the Qt GUI thread')
+    from pywinauto import Desktop as NativeDesktop
+    return NativeDesktop(*args, **kwargs)
+
 from persistence import log
 
 
@@ -92,6 +112,9 @@ def get_desktop_icons():
 
 
 if __name__ == "__main__":
+    import sys
+    from PySide6.QtWidgets import QApplication
+    app = QApplication(sys.argv)
     icons = get_desktop_icons()
 
     print("\nMASAUSTU IKONLARI")

@@ -26,6 +26,10 @@ Rotating diagnostics live in `deskbug.log` in the same directory (512 KiB, two b
 ## Architecture and development
 
 - `main.py`: overlay, behavior orchestration, screen lifecycle, tray wiring and shutdown. Importing it does not launch the application.
+- `pet.py`: generic pet identity and serializable state.
+- `pet_manager.py`: collection ownership, legacy import, CRUD/selection and the needs adapter.
+- `pet_storage.py`: schema validation, atomic collection persistence, backup recovery.
+- `species.py`: extensible metadata definitions; only the spider has a renderer.
 - `behavior.py`: deterministic movement, heading interpolation and stable web keys.
 - `state.py`: UI-independent needs and validated preferences.
 - `progression.py`: XP, evolution unlocks, and compatible progression saves.
@@ -42,7 +46,7 @@ No new runtime dependency was added. Prefer small changes and keep simulation ca
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py
+.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py
 ```
 
 Tests isolate saves in temporary directories and use Qt's offscreen platform with mocked desktop icons. They cover progression, malformed saves, settings validation, movement bounds, needs, sleep recovery, duplicate webs, icon removal/rebinding, and rendering. Offscreen rendering may need an explicitly registered system font because the offscreen Windows backend does not discover fonts in some environments.
@@ -148,3 +152,67 @@ This is maintained desktop Z-order placement, **not an Explorer child/wallpaper 
 5. Restart Explorer with the **normal Windows UI**, leaving DeskBug running. Expect temporary hiding/waiting and recovery after the desktop host returns (normally within the one-second check). Confirm normal application windows and desktop icons are unaffected. Do not kill Explorer as part of automated tests.
 6. Exercise Win+D twice, taskbar Show Desktop, virtual-desktop switching, monitor hotplug and scale/work-area changes. Record any shell-specific hiding or displacement. Confirm graceful waiting/recovery and unchanged primary-monitor alignment.
 7. Quit while waiting, in either mode, and with the evolution dialog open. Confirm the tray disappears and the process exits. Compare idle CPU with the previous build; the new check only enumerates top-level windows once per second in visible Desktop Mode.
+
+
+## Phase 3.1: multi-pet data foundation
+
+Branch: `feature/pet-ecosystem`, based on verified Phase 2.5 commit `3ffacea` on `feature/evolution-system`. This phase does not change the panel layout, animation artwork, native desktop integration or number of visible creatures. No runtime dependencies were added.
+
+### Models and API
+
+`Pet` has an immutable canonical UUID, species key, name, hunger, energy, happiness, level, XP, evolution-state dictionary and habitat dictionary. Life stage is derived from species and level so it cannot drift from progression. Hunger uses **0 = full, 100 = hungry**. The `PetNeeds` adapter exposes the existing inverse `food` scale to the current game and panel. The existing Progression class can bind directly to a managed Pet; its XP curve, stage boundaries and specialization gating stay unchanged. Standalone legacy Progression/PetState APIs remain available for compatibility and tests, but the running game uses the managed collection.
+
+`PetManager` exposes `pets`, `get(id)`, `create(species, name)`, `update(id, **changes)`, `select(id)`, `selected_pet`, `default_pet`, and `save()`. Create/update/select validate and persist their changes, rolling back their in-memory operation on write failure. Unknown IDs raise KeyError; invalid fields/species raise ValueError; failed persistence raises OSError. `save()` itself returns a boolean, matching existing gameplay save handling. The game adapters edit needs/progression in memory before saving, as before; those runtime changes can remain unsaved if disk writes fail. Logs report failures.
+
+Species definitions are metadata, separate from characters and behavior. Spider uses the existing Baby/ Juvenile/Adult thresholds. Caterpillar has young/growing/mature placeholder **data labels only**, with `desktop_ready=False`; no caterpillar sprites, hatching, metamorphosis or simulation are enabled. `register_species(SpeciesDefinition(...))` allows future metadata additions without changing collection format. Unknown stored species/fields are retained when loading; unknown species report an Unknown life stage until a definition is available.
+
+**Selection is data-only for this phase.** The desktop renderer, needs timer, animations and pet panel remain bound to `default_pet` (Webby), even if a developer selects another stored record. Additional records are not displayed or simulated, and no creation/selection controls are exposed to players. Later work must explicitly add renderer/behavior support before activating another species.
+
+### Versioned collection and migration
+
+The running game now treats `%LOCALAPPDATA%\DeskBug\pets.json` as authoritative for pet needs, progression/evolution and home. Its initial schema is:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Integer `1`; future higher versions are not downgraded |
+| `default_pet_id` | Stable Webby UUID |
+| `selected_pet_id` | Persisted valid pet ID (data-only selection) |
+| `pets` | Validated records keyed by unique IDs within the collection |
+| `migration` | Original decoded legacy snapshots and import source |
+
+On first startup without a valid collection, migration **reads** `pet_data.json`, `progress.json`, and `home.json`. It imports existing nourishment/energy/happiness, level/XP, specialization (including unfamiliar values), and the home name/metadata. Food becomes `100 - food` hunger. Missing/invalid legacy values use the same safe defaults as Phase 2.5; unreadable sources are logged. The original legacy files are **never written, renamed, moved or deleted by migration or subsequent running-game saves**. Settings remain in `settings.json` and continue functioning normally; they are not part of collection migration.
+
+Webby uses a deterministic UUID derived from `deskbug:legacy:webby` and the unique origin marker `legacy:webby`. Collection validation requires exactly one matching default spider and rejects duplicate IDs/origins. Once a valid collection exists it is loaded directly, never merged with or overwritten from stale legacy values. Repeated startup therefore does not duplicate Webby or reset progression. Legacy snapshots and unknown JSON metadata are retained in the collection; the original bytes stay in their original files.
+
+Writes validate the whole collection, flush a unique temporary file, and replace atomically. `pets.json.bak` retains the previous **distinct** valid collection; identical saves skip replacement and preserve that backup. Both collection files should be backed up along with the rest of the DeskBug data folder. There are no collection timers, worker threads or per-frame writes.
+
+### Corruption and compatibility policy
+
+1. Use the primary collection when it validates fully.
+2. If it is missing/corrupt, load the validated backup and restore the primary. Recovery may lose changes made after that backup.
+3. If neither is usable, rebuild one Webby from the untouched legacy sources (or safe defaults for a new profile). Pets/progress that existed only in the damaged collection cannot be reconstructed from legacy data.
+4. Before replacing a corrupt primary or backup, preserve its exact bytes in an exclusive `pets.json[.bak].corrupt-<UUID>` file. These diagnostic copies are never overwritten. Failed writes retain the existing primary; staging files are cleaned up.
+5. A higher schema version in either source is preserved. Collection saving is disabled rather than downgrading it. The current game can display a legacy-backed fallback Webby in memory, but new pet/progression changes will not persist until run with a compatible version or the collection is deliberately recovered outside the app. No new error UI was added in this phase; consult the log and `manager.store.read_only`/`manager.load_status` for diagnostics.
+
+The format currently has one schema version; future versions need explicit migration functions before being accepted. Multiple simultaneous DeskBug processes are still unsupported. Automatic migration is one-way: older releases will continue reading their stale legacy saves; they do not see later collection progress. Keep the collection when upgrading, and do not alternate old/new releases expecting synchronized progress.
+
+### Validation and next steps
+
+Run the standard full unittest command above. New tests cover ID stability, uniqueness, stage derivation, creation/retrieval/update/selection, restart persistence, repeated migration, byte-for-byte preservation of all three legacy saves, evolution and needs adapters, duplicate records, invalid stats/selection, backup and legacy recovery, corrupt-copy preservation, future schema protection, failed/unchanged writes, species registration and a panel/animation/layering/restart integration case. Test profiles live entirely in temporary directories; no real user saves are opened or edited. The original 41 tests are retained.
+
+The Phase 2.5 native layering implementation and icon/DPI conversion are untouched. Offscreen tests cover both rendering modes, transparency flags, 125% conversion, animations, tray/shutdown lifecycle and panel behavior. Native composition and actual click-through cannot be established offscreen. A focused Windows smoke check should verify the migrated Webby has the same stats/home/path, Feed and Rest survive restart, Desktop/Overlay still work at 125%, and there is still exactly one visible pet. Use a disposable profile if testing migration manually, never delete real saves to force an import.
+
+Future work can add species-specific behavior and a deliberate pet-selection UI, then a renderer allocation policy. None of that is enabled here: no egg hatching, breeding, new sprites or simultaneous creatures are implemented.
+
+
+## Windows COM and DPI startup ordering
+
+The GUI entry point calls `windows_startup.configure_gui_com()` before importing application/Qt dependency modules. It sets `sys.coinit_flags = 2` on Windows, selecting STA for pythoncom/comtypes initialization. `desktop_icons.py` applies the same policy for direct imports but loads pywinauto **lazily**, only after QApplication exists and only on its GUI thread. The standalone desktop-icons diagnostic now creates QApplication first too.
+
+Root cause in the installed pywinauto 0.6.9: its import chooses MTA unless a COM policy is supplied, imports comtypes (which initializes that apartment), and imports win32functions (which attempts process-wide Per-Monitor V1 DPI awareness). Previously `main.py` imported desktop_icons/pywinauto before constructing QApplication. Qt then attempted OLE/STA on an MTA thread (`RPC_E_CHANGED_MODE`, 0x80010106) and attempted its process DPI initialization after awareness was already fixed (`Access is denied`). Importing Qt classes alone does not initialize QApplication's Windows platform plugin.
+
+Qt now initializes OLE and DPI before the automation package loads. Qt 6's normal [Per-Monitor V2 high-DPI behavior](https://doc.qt.io/qt-6/highdpi.html) is retained; there are no DPI overrides, custom process-awareness setters, warning filters, patched dependency files or extra COM initialization/uninitialization calls in production code. Pywinauto's later legacy DPI-setting attempt cannot replace Qt's established process setting; [Windows does not permit resetting an already-established process DPI context](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setprocessdpiawarenesscontext). The [STA configuration follows pywinauto's documented COM policy](https://pywinauto.readthedocs.io/en/latest/HowTo.html#com-threading-model). Pywinauto may emit its informational Python UserWarning that externally defined coinit_flags=2 are being applied; it is not suppressed.
+
+Regression tests assert that importing main/desktop_icons loads no pywinauto/pythoncom/comtypes, automation is rejected before QApplication or from worker threads, the lazy factory forwards the same win32 backend, and the STA policy is idempotent. On Windows, a fresh offscreen subprocess also imports the real installed pywinauto and verifies a balanced OleInitialize/OleUninitialize call succeeds. It creates no visible widgets and performs no desktop enumeration. Existing 125% coordinate and layering tests remain unchanged.
+
+Live Windows checks still required: launch `python main.py` normally at 125%, confirm both original Qt warnings are absent, then check icon-center alignment, silk/nest placement, click-through, Desktop/Overlay switching, and scaling/monitor changes. Offscreen Qt does not exercise the native Windows platform plugin's DPI negotiation. The physical-coordinate / Qt devicePixelRatio conversion is unchanged, but live alignment must be rechecked because Qt can now successfully own the intended Per-Monitor V2 context. If a host/IDE or third-party package initializes MTA or DPI awareness **before** DeskBug starts, changing sys.coinit_flags cannot undo it: use a fresh interpreter and inspect that earlier initialization rather than suppressing the diagnostic. Running the desktop-icons diagnostic requires an interactive Windows session and should use the same virtual environment.
