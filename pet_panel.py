@@ -7,11 +7,12 @@ from PySide6.QtWidgets import (
     QPushButton,
     QProgressBar,
     QSystemTrayIcon,
-    QMenu, QCheckBox, QSlider
+    QMenu, QCheckBox, QComboBox, QSlider, QDialog, QButtonGroup, QScrollArea, QFrame
 )
 
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from state import PetState, Settings
+from evolution import SPECIALIZATIONS, SPECIALIZATION_BY_KEY
 from PySide6.QtGui import (
     QIcon,
     QPixmap,
@@ -78,8 +79,17 @@ class PetPanel(QWidget):
             }
         """)
 
-        layout = QVBoxLayout(self)
-        layout.setSpacing(12)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0,0,0,0)
+        scroll = QScrollArea(self)
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+        layout = QVBoxLayout(content)
+        layout.setSpacing(9)
         layout.setContentsMargins(20, 18, 20, 18)
 
         title = QLabel("Webby")
@@ -96,7 +106,8 @@ class PetPanel(QWidget):
         # XP ve seviye sistemi
         self.progression = None
 
-        self.level_label = QLabel("Seviye 1 | Yavru")
+        self._displayed_level = None
+        self.level_label = QLabel("Level 1 · Baby")
         self.level_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
@@ -108,6 +119,22 @@ class PetPanel(QWidget):
         self.xp_bar.setFormat("0 / 50 XP")
 
         layout.addWidget(self.xp_bar)
+        self.evolution_label = QLabel()
+        self.evolution_label.setStyleSheet("color: #b5a7bf; font-size: 11px;")
+        layout.addWidget(self.evolution_label)
+        self.evolution_bar = QProgressBar()
+        self.evolution_bar.setRange(0,1000)
+        self.evolution_bar.setTextVisible(False)
+        self.evolution_bar.setFixedHeight(5)
+        layout.addWidget(self.evolution_bar)
+        self.specialization_button = QPushButton("Paths awaken at level 10")
+        self.specialization_button.clicked.connect(self.open_evolution)
+        layout.addWidget(self.specialization_button)
+        self.level_feedback = QLabel()
+        self.level_feedback.setWordWrap(True)
+        self.level_feedback.setStyleSheet("color: #c4aedb; font-size: 11px;")
+        self.level_feedback.hide()
+        layout.addWidget(self.level_feedback)
 
         # XP degisikliklerini panelde guncelle
         self.xp_timer = QTimer(self)
@@ -152,6 +179,18 @@ class PetPanel(QWidget):
         settings_label = QLabel("DESKTOP ATMOSPHERE")
         settings_label.setStyleSheet("color: #9d91aa; font-size: 10px; letter-spacing: 1px;")
         layout.addWidget(settings_label)
+        self.mode_combo = QComboBox()
+        self.mode_combo.addItem('Desktop · behind applications', 'desktop')
+        self.mode_combo.addItem('Overlay · always on top', 'overlay')
+        self.mode_combo.setCurrentIndex(self.mode_combo.findData(self.settings.rendering_mode))
+        self.mode_combo.setAccessibleName('Rendering mode')
+        self.mode_combo.setStyleSheet('QComboBox { background: #302a3b; padding: 7px; border: 1px solid #494051; border-radius: 6px; } QComboBox QAbstractItemView { background: #302a3b; selection-background-color: #45384f; }')
+        layout.addWidget(self.mode_combo)
+        self.layer_status = QLabel('Desktop mode waits for Explorer when unavailable.')
+        self.layer_status.setWordWrap(True)
+        self.layer_status.setStyleSheet('color: #b5a7bf; font-size: 11px;')
+        layout.addWidget(self.layer_status)
+        self.mode_combo.currentIndexChanged.connect(self.change_settings)
         self.pet_toggle = QCheckBox("Show Webby")
         self.web_toggle = QCheckBox("Silk and nest")
         self.pet_toggle.setChecked(self.settings.pet_visible)
@@ -184,6 +223,7 @@ class PetPanel(QWidget):
         self.needs_timer = QTimer(self)
         self.needs_timer.timeout.connect(self.update_needs)
         self.needs_timer.start(60000)
+        self.resize(344, min(content.sizeHint().height()+4, self.screen().availableGeometry().height()-48))
 
     
     @property
@@ -203,6 +243,7 @@ class PetPanel(QWidget):
         self.state.save()
 
     def change_settings(self, *_):
+        self.settings.rendering_mode = self.mode_combo.currentData()
         self.settings.pet_visible = self.pet_toggle.isChecked()
         self.settings.web_visible = self.web_toggle.isChecked()
         self.settings.animation_speed = self.speed_slider.value()
@@ -220,6 +261,20 @@ class PetPanel(QWidget):
             return
 
         level = self.progression.level
+        if self._displayed_level is not None and level > self._displayed_level:
+            self.show_level_up()
+        self._displayed_level = level
+        fraction, goal = self.progression.evolution_progress()
+        self.evolution_bar.setValue(round(fraction*1000))
+        self.evolution_label.setText(f"{goal}  ·  {round(fraction*100)}%")
+        selected = self.progression.specialization
+        path = SPECIALIZATION_BY_KEY.get(selected) if isinstance(selected,str) else None
+        if selected is not None:
+            self.specialization_button.setText(path.name if path else 'Saved path · unavailable in this version')
+        elif self.progression.specialization_unlocked:
+            self.specialization_button.setText('Choose an evolution path')
+        else:
+            self.specialization_button.setText('Explore paths · unlock at level 10')
         xp = self.progression.xp
         required = self.progression.required_xp()
         stage = self.progression.stage()
@@ -235,6 +290,35 @@ class PetPanel(QWidget):
             f"{xp} / {required} XP"
         )
 
+
+    def show_level_up(self):
+        if self.progression is None:
+            return
+        level = self.progression.level
+        self.level_feedback.setText(f"Level {level} reached · {self.progression.stage()}" +
+                                    (" · Evolution paths unlocked!" if level >= 10 and self.progression.specialization is None else ""))
+        self.level_feedback.show()
+        self.message.setText("A little older, a little more wonderful.")
+
+    def open_evolution(self):
+        if self.progression is None:
+            return
+        dialog = EvolutionDialog(self.progression, self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+        self.update_progression()
+
+    def stop_resources(self):
+        self.needs_timer.stop()
+        self.xp_timer.stop()
+        for animation in self.bar_animations.values():
+            animation.stop()
+        for dialog in self.findChildren(EvolutionDialog):
+            dialog.reject()
+            dialog.deleteLater()
+        self.hide()
 
     def update_bars(self):
         for bar, value in ((self.food_bar,self.food), (self.energy_bar,self.energy), (self.happiness_bar,self.happiness)):
@@ -265,6 +349,8 @@ class PetPanel(QWidget):
     def feed(self):
         self.food = min(100, self.food + 20)
         self.message.setText("A small meal, happily received.")
+        if self.spider:
+            self.spider.character.trigger('eating')
         self.update_bars()
 
     def sleep(self):
@@ -288,6 +374,67 @@ class PetPanel(QWidget):
         self.show()
         self.raise_()
         self.activateWindow()
+
+
+class EvolutionDialog(QDialog):
+    """Explicit, permanent selection; future abilities are labeled as planned."""
+    def __init__(self, progression, parent=None):
+        super().__init__(parent)
+        self.progression = progression
+        self.selected_key = None
+        self.setWindowTitle("Webby's next chapter")
+        self.setFixedWidth(344)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20,20,20,20)
+        layout.setSpacing(12)
+        title = QLabel("A path of your own")
+        title.setStyleSheet("font-size: 21px; color: #c4aedb; font-weight: bold;")
+        layout.addWidget(title)
+        intro = QLabel("Choose Webby's lifelong identity. Selection is permanent; special abilities are planned for a future phase.")
+        intro.setWordWrap(True)
+        layout.addWidget(intro)
+        self.group = QButtonGroup(self)
+        self.cards = {}
+        for item in SPECIALIZATIONS:
+            button = QPushButton(item.name + "\n" + item.description)
+            button.setStyleSheet("QPushButton { text-align: left; padding: 12px; font-size: 12px; } QPushButton:checked { border: 1px solid #c4aedb; background: #45384f; }")
+            button.setCheckable(True)
+            button.setChecked(progression.specialization == item.key)
+            button.setEnabled(progression.specialization is None and progression.specialization_unlocked)
+            button.clicked.connect(lambda checked=False, key=item.key: self.choose(key))
+            self.group.addButton(button)
+            self.cards[item.key] = button
+            layout.addWidget(button)
+        self.detail = QLabel("Implemented: saved path identity.\nPlanned: specialization abilities.")
+        self.detail.setWordWrap(True)
+        self.detail.setStyleSheet("color: #b5a7bf; font-size: 12px;")
+        layout.addWidget(self.detail)
+        self.status = QLabel("Available at level 10." if not progression.specialization_unlocked else
+                             "Your path is already saved." if progression.specialization is not None else "Select a path to review its future direction.")
+        self.status.setWordWrap(True)
+        layout.addWidget(self.status)
+        self.confirm = QPushButton("Choose this path permanently")
+        self.confirm.setEnabled(False)
+        self.confirm.clicked.connect(self.commit)
+        layout.addWidget(self.confirm)
+        close = QPushButton("Close" if progression.specialization is not None else "Decide later")
+        close.clicked.connect(self.reject)
+        layout.addWidget(close)
+
+    def choose(self, key):
+        if self.progression.specialization is not None or not self.progression.specialization_unlocked:
+            return
+        self.selected_key = key
+        item = SPECIALIZATION_BY_KEY[key]
+        self.detail.setText(f"Implemented: {item.name} identity, saved across restarts.\nPlanned: {item.planned}")
+        self.status.setText("Abilities have no gameplay effect in Phase 2.")
+        self.confirm.setEnabled(True)
+
+    def commit(self):
+        if self.progression.select_specialization(self.selected_key):
+            self.accept()
+        else:
+            self.status.setText("Could not save this choice. Check the local log and try again.")
 
 
 def create_tray_icon():

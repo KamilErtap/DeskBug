@@ -1,18 +1,21 @@
 from persistence import data_directory, read_json, write_json, log
 from state import bounded
+from evolution import stage_for_level, SPECIALIZATION_BY_KEY
 
 class Progression:
     def __init__(self, save_file=None):
         self.save_file = save_file or data_directory() / 'progress.json'
         self.level = 1
         self.xp = 0
+        self.specialization = None
+        self._saved_data = {}
         self.load()
 
     def required_xp(self):
         return 50 + (self.level - 1) * 25
 
     def stage(self):
-        return 'Adult' if self.level >= 10 else 'Young spider' if self.level >= 5 else 'Spiderling'
+        return stage_for_level(self.level).name
 
     def add_xp(self, amount):
         if amount <= 0:
@@ -28,9 +31,41 @@ class Progression:
         return leveled
 
     def save(self):
-        write_json(self.save_file, {'level': self.level, 'xp': self.xp})
+        data = dict(self._saved_data)
+        data.update(level=self.level, xp=self.xp)
+        if self.specialization is not None:
+            data['specialization'] = self.specialization
+        if write_json(self.save_file, data):
+            self._saved_data = data
+            return True
+        return False
 
     def load(self):
         data = read_json(self.save_file)
+        self._saved_data = dict(data)
+        self.specialization = data.get("specialization")
         self.level = bounded(data.get('level'), 1, 1, 1000000)
         self.xp = bounded(data.get('xp'), 0, 0, 1000000000)
+
+    @property
+    def specialization_unlocked(self):
+        return self.level >= 10
+
+    def select_specialization(self, key):
+        """Selection is permanent; commit in memory only after a successful save."""
+        if not self.specialization_unlocked or self.specialization is not None or not isinstance(key, str) or key not in SPECIALIZATION_BY_KEY:
+            return False
+        self.specialization = key
+        if self.save():
+            return True
+        self.specialization = None
+        return False
+
+    def evolution_progress(self):
+        """XP-based progress to the next stage, without changing the XP curve."""
+        if self.level >= 10:
+            return 1.0, 'Adult form reached'
+        start, end, name = (1, 5, 'Juvenile') if self.level < 5 else (5, 10, 'Adult')
+        total = sum(50 + (level-1)*25 for level in range(start,end))
+        earned = sum(50 + (level-1)*25 for level in range(start,self.level)) + self.xp
+        return min(1.0, max(0.0, earned / total)), f'{name} at level {end}'

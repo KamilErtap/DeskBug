@@ -51,47 +51,76 @@ def draw_home(self, painter):
     painter.restore()
 
 def draw_spider(self, painter):
+    character = self.character
+    a, w, phase = character.appearance, character.weights, character.phase
+    sleeping, walking = w['sleeping'], w['walking']
+    fright, eating, celebration = w['frightened'], w['eating'], w['celebrating']
+    waking = w['waking']
+    breath = math.sin(phase * 0.24) * (0.018 + sleeping * 0.012)
+    bounce = abs(math.sin(phase * 1.5)) * celebration * 3
     painter.save()
-    painter.translate(self.x,self.y)
-    level = self.progression.level
-    size = 0.85+(level-1)*0.05 if level<5 else 1.10+(level-5)*0.07 if level<10 else 1.50+min(level-10,10)*0.04
-    painter.scale(size,size)
-    painter.rotate(self.heading+90)
-    moving = not self.sleeping and not self.rest_frames
-    phase = self.animation
+    painter.translate(self.x, self.y - bounce)
+    painter.rotate(self.heading + 90 + math.sin(phase*5)*fright*2)
+    painter.scale(1 + breath + fright * 0.04, 1 - breath)
+    accent = QColor(*(round(value) for value in a['accent']))
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    pen = QPen(QColor('#766780') if not self.scared_frames else QColor('#aa8dc4'),2.0)
+    pen = QPen(accent.darker(135), 1.8 + fright * 0.4)
     pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     painter.setPen(pen)
-    for side in (-1,1):
+    for side in (-1, 1):
         for i in range(4):
-            wave = math.sin(phase+i*1.8+side)*2.5 if moving else 0
-            path = QPainterPath(QPointF(side*6,-5+i*3))
-            path.quadTo(QPointF(side*(15+i),-15+i*8+wave),QPointF(side*(22-abs(i-1)*2),-17+i*11+wave))
+            # Alternating diagonal pairs keep the gait coherent on both sides.
+            wave = math.sin(phase + i * math.pi + (math.pi if side < 0 else 0))
+            stride = wave * (walking * 3 + fright * 5)
+            span = a['leg_span'] * (1 - sleeping * 0.55 + fright * 0.13)
+            sweep = (-16 + i * 10) * a['leg_sweep']
+            knee = QPointF(side * span * 0.68, sweep * 0.65 + stride - waking * 2)
+            foot = QPointF(side * (span - abs(i-1.5)*1.5 - span*0.5*sleeping), sweep*(1-sleeping*0.45) + stride)
+            if i < 2:
+                foot += QPointF(-side * eating * (4 + math.sin(phase*2)*1.5), eating * 7)
+            path = QPainterPath(QPointF(side*6, -5+i*3))
+            path.quadTo(knee, foot)
             painter.drawPath(path)
-    painter.setPen(QPen(QColor('#aa91bb'),0.7))
-    gradient = QRadialGradient(-4,3,18)
-    gradient.setColorAt(0,QColor('#72607e'))
-    gradient.setColorAt(1,QColor('#322e3c'))
+    painter.setPen(QPen(accent, 0.65))
+    gradient = QRadialGradient(-4, 3, a['abdomen_height'] * 1.4)
+    gradient.setColorAt(0, accent.darker(155))
+    gradient.setColorAt(1, QColor('#322e3c'))
     painter.setBrush(gradient)
-    painter.drawEllipse(QRectF(-11,-1,22,24))
+    aw, ah = a['abdomen_width'], a['abdomen_height']
+    painter.drawEllipse(QRectF(-aw, -1, aw*2, ah*2))
+    # A restrained dorsal silk mark keeps the same identity at every age.
+    painter.setPen(QPen(QColor(accent.red(),accent.green(),accent.blue(),100), 1))
+    mark = QPainterPath(QPointF(-3, ah*0.65))
+    mark.quadTo(QPointF(0, ah*0.35), QPointF(3, ah*0.65))
+    painter.drawPath(mark)
+    painter.setPen(QPen(accent, 0.6))
     painter.setBrush(QColor('#51465e'))
-    painter.drawEllipse(QRectF(-9,-12,18,17))
+    hw, hh = a['head_width'], a['head_height']
+    painter.drawEllipse(QRectF(-hw, -hh*1.5, hw*2, hh*2))
     painter.setPen(Qt.PenStyle.NoPen)
-    for x in (-4.3,4.3):
-        if self.sleeping:
-            painter.setPen(QPen(QColor('#ded5e7'),1.4))
-            painter.drawLine(QPointF(x-2,-5),QPointF(x+2,-5))
-            painter.setPen(Qt.PenStyle.NoPen)
-        else:
-            painter.setBrush(QColor('#f0e9f5'))
-            painter.drawEllipse(QRectF(x-3,-8,6,7))
-            painter.setBrush(QColor('#292333'))
-            painter.drawEllipse(QRectF(x-1.5,-7,3,4))
-            painter.setBrush(QColor('#ffffff'))
-            painter.drawEllipse(QRectF(x-0.7,-7,1.4,1.4))
+    eye = a['eye_size'] * (1 + fright*0.18)
+    openness = max(0.05, 1 - sleeping*0.95)
+    for x in (-a['eye_spacing'], a['eye_spacing']):
+        painter.setBrush(QColor('#f0e9f5'))
+        painter.drawEllipse(QRectF(x-eye, -5-eye*openness, eye*2, eye*2*openness))
+        painter.setBrush(QColor('#292333'))
+        painter.drawEllipse(QRectF(x-eye*0.45, -5-eye*0.7*openness, eye*0.9, eye*1.4*openness))
+        painter.setBrush(QColor('#ffffff'))
+        painter.drawEllipse(QRectF(x-0.5, -6.5*openness, 1.2, 1.2*openness))
+    painter.setBrush(QColor(accent.red(),accent.green(),accent.blue(),round(180*a['extra_eyes'])))
+    for x in (-2, 2):
+        painter.drawEllipse(QRectF(x-0.8,-10,1.6,1.6))
     painter.setBrush(QColor(207,153,178,110))
     painter.drawEllipse(QRectF(-8,-2,4,2))
     painter.drawEllipse(QRectF(4,-2,4,2))
+    if eating > 0.01:
+        painter.setBrush(QColor(194,165,134,round(220*eating)))
+        painter.drawEllipse(QRectF(-2,-15+math.sin(phase*2),4,3))
+    if celebration > 0.01:
+        painter.setPen(QPen(QColor(accent.red(),accent.green(),accent.blue(),round(170*celebration)),1))
+        for i in range(5):
+            angle = i*math.tau/5 + phase*0.15
+            center = QPointF(math.cos(angle)*34,math.sin(angle)*34)
+            painter.drawLine(center+QPointF(-1.5,0),center+QPointF(1.5,0))
+            painter.drawLine(center+QPointF(0,-1.5),center+QPointF(0,1.5))
     painter.restore()

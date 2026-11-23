@@ -4,6 +4,10 @@ import math
 import random
 import signal
 import ctypes
+import time
+from animation import CharacterAnimation
+from evolution import stage_for_level
+from desktop_layer import DesktopLayer, default_backend
 
 from PySide6.QtWidgets import QApplication, QWidget
 from PySide6.QtCore import Qt, QTimer
@@ -26,7 +30,6 @@ class Spider(QWidget):
 
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
-            | Qt.WindowType.WindowStaysOnTopHint
             | Qt.WindowType.Tool
             | Qt.WindowType.WindowTransparentForInput
         )
@@ -38,7 +41,11 @@ class Spider(QWidget):
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
 
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+
         screen = QApplication.primaryScreen()
+        if screen is None:
+            raise RuntimeError("DeskBug requires an available desktop screen")
         self.setGeometry(screen.availableGeometry())
 
         self.x = self.width() / 2
@@ -51,7 +58,7 @@ class Spider(QWidget):
         self.state = PetState.load()
         self.heading = -90.0
         self.speed = 2.2
-        self.animation = 0
+        self._animation_time = time.monotonic()
 
         self.rest_frames = 0
         self.scared_frames = 0
@@ -67,6 +74,7 @@ class Spider(QWidget):
 
         # Gelisim sistemi
         self.progression = Progression()
+        self.character = CharacterAnimation(self.progression.level)
     
         self.load_icons()
 
@@ -84,6 +92,7 @@ class Spider(QWidget):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.update_spider)
         self.timer.start(30)
+        self.desktop_layer = DesktopLayer(self, default_backend())
 
     
     def load_home(self):
@@ -97,12 +106,15 @@ class Spider(QWidget):
 
     def refresh_environment(self):
         screen = QApplication.primaryScreen()
+        if screen is None:
+            return
         self.setGeometry(screen.availableGeometry())
         self.x = max(20, min(self.width()-20, self.x))
         self.y = max(20, min(self.height()-20, self.y))
         old_target = self.current_icon['name'] if self.current_icon else None
         old_anchor = self.last_anchor['name'] if self.last_anchor else None
-        self.load_icons()
+        if not self.load_icons():
+            return
         self.load_home()
         icons = {icon['name']: icon for icon in self.desktop_icons}
         self.web_edges = [dict(edge, start=icons[edge['start']['name']], end=icons[edge['end']['name']])
@@ -117,7 +129,7 @@ class Spider(QWidget):
 
     def apply_settings(self):
         self.settings.save()
-        self.setVisible(self.settings.pet_visible)
+        self.desktop_layer.sync()
         self.update()
 
     def request_sleep(self):
@@ -125,33 +137,40 @@ class Spider(QWidget):
         self.rest_frames = 0
         if self.home_icon is None:
             self.sleeping = True
+        if not hasattr(self, "pet_panel"):
+            return
         self.pet_panel.message.setText("Returning to the nest for a little rest." if self.home_icon else "Resting here until a nest is available.")
         self.pet_panel.update_bars()
 
     def load_icons(self):
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return False
         try:
             raw_icons = get_desktop_icons()
-        except Exception as error:
-            log.exception("Desktop icon scan failed")
-            raw_icons = []
-
-        self.desktop_icons = []
-
-        scale = QApplication.primaryScreen().devicePixelRatio()
-
+        except Exception:
+            log.exception("Desktop icon scan failed; retaining last known anchors")
+            return False
+        icons = []
+        scale = screen.devicePixelRatio()
+        if not isinstance(raw_icons, (list, tuple)):
+            log.warning("Ignoring an invalid desktop icon scan result")
+            return False
         for icon in raw_icons:
-            # Test ettigimiz %125 ekran duzeltmesi
-            x = icon["x"] / scale - self.geometry().x()
-            y = icon["y"] / scale - self.geometry().y()
-
-            if 0 <= x < self.width() and 0 <= y < self.height():
-                self.desktop_icons.append({
-                    "name": icon["name"],
-                    "x": x,
-                    "y": y
-                })
-
-        log.debug("Found %s icons", len(self.desktop_icons))
+            try:
+                name = icon['name']
+                if not isinstance(name, str) or not name:
+                    continue
+                # Preserve the Windows-tested 125% conversion.
+                x = float(icon['x']) / scale - self.geometry().x()
+                y = float(icon['y']) / scale - self.geometry().y()
+                if math.isfinite(x) and math.isfinite(y) and 0 <= x < self.width() and 0 <= y < self.height():
+                    icons.append({'name': name, 'x': x, 'y': y})
+            except (KeyError, TypeError, ValueError, OverflowError):
+                log.warning("Ignoring malformed desktop icon coordinates")
+        self.desktop_icons = icons
+        log.debug("Found %s icons", len(icons))
+        return True
 
     def choose_target(self):
         if self.desktop_icons:
@@ -217,10 +236,29 @@ class Spider(QWidget):
 
 
     def update_spider(self):
+        now = time.monotonic()
+        elapsed = max(0, now - self._animation_time)
+        self._animation_time = now
+        old_x, old_y = self.x, self.y
+        if self.character.pauses_movement and not self.sleeping:
+            # Continue detecting fright; one-shot poses never suppress avoidance.
+            mouse = self.mapFromGlobal(QCursor.pos())
+            if math.hypot(self.x-mouse.x(), self.y-mouse.y()) >= 100:
+                self.character.advance(elapsed, 'idle', self.progression.level, self.settings.animation_speed/100)
+                self.timer.setInterval(30 if self.settings.pet_visible else 120)
+                self.update()
+                return
+        self._update_behavior()
+        base = ('sleeping' if self.sleeping else 'frightened' if self.scared_frames > 0
+                else 'walking' if math.hypot(self.x-old_x,self.y-old_y) > 0.01 else 'idle')
+        self.character.advance(elapsed, base, self.progression.level, self.settings.animation_speed/100)
+
+    def _update_behavior(self):
         interval = 120 if self.sleeping or self.rest_frames > 0 or not self.settings.pet_visible else 30
         self.timer.setInterval(interval)
         self.frame_scale = interval / 30
-        motion_scale = self.frame_scale * self.settings.animation_speed / 100
+        profile = stage_for_level(self.progression.level)
+        motion_scale = self.frame_scale * self.settings.animation_speed / 100 * profile.speed
 
 
         # Webby uyuyorsa hareket etmesin
@@ -273,7 +311,7 @@ class Spider(QWidget):
         )
 
         # Fare cok yakindaysa kac
-        if 0 < mouse_distance < 100:
+        if mouse_distance < 100:
             self.scared_frames = 35
             self.rest_frames = 0
 
@@ -297,8 +335,7 @@ class Spider(QWidget):
                 min(self.height() - 20, self.y + vy * 5 * motion_scale)
             )
 
-            self.heading = turn_towards(self.heading, math.degrees(math.atan2(vy, vx)))
-            self.animation += 0.3 * motion_scale
+            self.heading = turn_towards(self.heading, math.degrees(math.atan2(vy, vx)), profile.turn_blend)
             self.update()
             return
 
@@ -348,9 +385,8 @@ class Spider(QWidget):
             # Tamamen hareketsiz kalmasin
             current_speed = max(0.45, current_speed)
 
-            self.heading = turn_towards(self.heading, math.degrees(math.atan2(dy, dx)))
+            self.heading = turn_towards(self.heading, math.degrees(math.atan2(dy, dx)), profile.turn_blend)
             self.x, self.y = step_towards(self.x, self.y, self.target_x, self.target_y, current_speed * motion_scale)
-            self.animation += 0.22 * motion_scale
 
 
         self.update()
@@ -366,11 +402,13 @@ class Spider(QWidget):
             QPainter.RenderHint.Antialiasing
         )
 
-        self.draw_webs(painter)
-        self.draw_home(painter)
-        self.draw_spider(painter)
+        try:
+            self.draw_webs(painter)
+            self.draw_home(painter)
+            self.draw_spider(painter)
+        finally:
+            painter.end()
 
-        painter.end()
 
 
 def main():
@@ -412,10 +450,11 @@ def main():
 
     def shutdown():
         spider.timer.stop()
+        spider.desktop_layer.stop()
         refresh_timer.stop()
         shortcut_timer.stop()
-        pet_panel.needs_timer.stop()
-        pet_panel.xp_timer.stop()
+        pet_panel.stop_resources()
+        tray.pet_menu.close()
         spider.state.save()
         spider.progression.save()
         spider.settings.save()

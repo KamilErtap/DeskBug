@@ -43,9 +43,7 @@ def connect_web(self, icon):
         f"{self.progression.required_xp()} | "
         f"Seviye: {self.progression.level}",)))
 
-    if leveled_up and hasattr(self, "pet_panel"):
-        self.pet_panel.message.setText(
-            f"Webby reached level {self.progression.level}!"
-        )
-
-
+    if leveled_up:
+        self.character.trigger('celebrating')
+        if hasattr(self, 'pet_panel'):
+            self.pet_panel.show_level_up()

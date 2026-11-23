@@ -31,13 +31,15 @@ class Settings:
     animation_speed: int = 100
     web_visible: bool = True
     pet_visible: bool = True
+    rendering_mode: str = "desktop"
 
     @classmethod
     def load(cls, path=None):
         data = read_json(path or data_directory() / 'settings.json')
         return cls(bounded(data.get('animation_speed'),100,50,150),
                    data.get('web_visible') if isinstance(data.get('web_visible'), bool) else True,
-                   data.get('pet_visible') if isinstance(data.get('pet_visible'), bool) else True)
+                   data.get('pet_visible') if isinstance(data.get('pet_visible'), bool) else True,
+                   data.get('rendering_mode') if data.get('rendering_mode') in ('desktop', 'overlay') else 'desktop')
 
     def save(self, path=None):
         return write_json(path or data_directory() / 'settings.json', asdict(self))
