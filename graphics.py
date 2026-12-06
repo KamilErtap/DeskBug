@@ -124,3 +124,68 @@ def draw_spider(self, painter):
             painter.drawLine(center+QPointF(-1.5,0),center+QPointF(1.5,0))
             painter.drawLine(center+QPointF(0,-1.5),center+QPointF(0,1.5))
     painter.restore()
+
+
+def draw_caterpillar(self,painter):
+    from behavior import caterpillar_segments
+    c=self.character;w=c.weights;phase=c.phase
+    sleeping=w['sleeping'];eating=w['eating'];fright=w['frightened'];waking=w['waking']
+    centers=caterpillar_segments(phase,w['walking']+fright*.65,sleeping,eating,fright)
+    centers=tuple((x*(1+waking*.05),y-(waking*1.5 if i==6 else 0)) for i,(x,y) in enumerate(centers))
+    painter.save()
+    try:
+        painter.translate(self.x,self.y-abs(math.sin(phase*1.5))*w['celebrating']*2)
+        painter.rotate(self.heading)
+        growth=c.appearance['abdomen_width']/10
+        breath=math.sin(phase*.24)*.018
+        painter.scale(growth*(1+breath),growth*(1-breath))
+        pen=QPen(QColor('#52664a'),1.5);pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        for i,(x,y) in enumerate(centers[1:6]):
+            stride=math.sin(phase*1.5-i*.85)*1.5*w['walking']
+            for side in (-1,1):
+                painter.drawLine(QPointF(x-1,y+side*4),QPointF(x-2+stride,y+side*(8-3*sleeping)))
+        for i,(x,y) in enumerate(centers):
+            radius=4.4 if i==0 else 6.8 if i==6 else 6.0+i*.10
+            gradient=QRadialGradient(x-1.5,y-2,radius*1.5)
+            gradient.setColorAt(0,QColor('#c0d9a0') if i==6 else QColor('#afcd8e'))
+            gradient.setColorAt(1,QColor('#65864f'))
+            painter.setBrush(gradient);painter.setPen(QPen(QColor('#8fac74'),.65))
+            painter.drawEllipse(QRectF(x-radius,y-radius,radius*2,radius*2))
+            if 0<i<6:
+                painter.setPen(Qt.PenStyle.NoPen);painter.setBrush(QColor(218,235,184,110))
+                painter.drawEllipse(QRectF(x-2,y-4,2,1.5))
+        hx,hy=centers[-1]
+        painter.setBrush(Qt.BrushStyle.NoBrush);painter.setPen(QPen(QColor('#78935e'),1))
+        for side in (-1,1):
+            antenna=QPainterPath(QPointF(hx+1,hy+side*4))
+            antenna.quadTo(QPointF(hx+4,hy+side*10),QPointF(hx+7,hy+side*8))
+            painter.drawPath(antenna)
+        painter.setPen(Qt.PenStyle.NoPen)
+        openness=max(.06,1-.94*sleeping)
+        for side in (-1,1):
+            ey=hy+side*2.9
+            painter.setBrush(QColor('#f4f0de'))
+            painter.drawEllipse(QRectF(hx+.7,ey-2.2*openness,3.8,4.4*openness))
+            painter.setBrush(QColor('#303c28'))
+            painter.drawEllipse(QRectF(hx+2.2,ey-1.5*openness,1.9,3*openness))
+            painter.setBrush(QColor('#ffffff'))
+            painter.drawEllipse(QRectF(hx+2.5,ey-1.2*openness,.8,.8*openness))
+        painter.setBrush(QColor(191,155,125,100))
+        painter.drawEllipse(QRectF(hx-1,hy-5,2,1.2))
+        painter.drawEllipse(QRectF(hx-1,hy+3.8,2,1.2))
+        if eating>.01:
+            painter.setBrush(QColor(134,178,94,round(230*eating)))
+            painter.drawEllipse(QRectF(hx+7,hy-2,7,4))
+            painter.setPen(QPen(QColor(88,120,65,round(220*eating)),.7))
+            painter.drawLine(QPointF(hx+7,hy),QPointF(hx+13,hy))
+        if w['celebrating']>.01:
+            painter.setPen(QPen(QColor(196,215,160,round(160*w['celebrating'])),1))
+            for i in range(3):
+                x=-12+i*15;y=-13-abs(math.sin(phase+i))*3
+                painter.drawLine(QPointF(x-1.5,y),QPointF(x+1.5,y))
+                painter.drawLine(QPointF(x,y-1.5),QPointF(x,y+1.5))
+    finally:painter.restore()
+
+
+RENDERERS={'spider':draw_spider,'caterpillar':draw_caterpillar}

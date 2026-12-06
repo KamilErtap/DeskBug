@@ -1,6 +1,7 @@
 from persistence import data_directory, read_json, write_json, log
 from state import bounded
 from evolution import stage_for_level, SPECIALIZATION_BY_KEY
+from species import SPECIES
 
 class Progression:
     def __init__(self, save_file=None, *, pet=None, save_callback=None):
@@ -48,7 +49,7 @@ class Progression:
         return 50 + (self.level - 1) * 25
 
     def stage(self):
-        return stage_for_level(self.level).name
+        return self._pet.life_stage if self._pet is not None else stage_for_level(self.level).name
 
     def add_xp(self, amount):
         if amount <= 0:
@@ -59,7 +60,7 @@ class Progression:
             self.xp -= self.required_xp()
             self.level += 1
             leveled = True
-            log.info('Webby reached level %s', self.level)
+            log.info('%s reached level %s', self._pet.name if self._pet is not None else 'Webby', self.level)
         self.save()
         return leveled
 
@@ -86,7 +87,8 @@ class Progression:
 
     @property
     def specialization_unlocked(self):
-        return self.level >= 10
+        definition=SPECIES.get(self._pet.species) if self._pet is not None else SPECIES['spider']
+        return bool(definition and definition.capabilities.specialization and self.level >= 10)
 
     def select_specialization(self, key):
         """Selection is permanent; commit in memory only after a successful save."""
@@ -98,8 +100,24 @@ class Progression:
         self.specialization = None
         return False
 
+    def evolution_target(self):
+        if self._pet is not None and not SPECIES[self._pet.species].capabilities.specialization:
+            target=next(((threshold,name) for threshold,name in SPECIES[self._pet.species].stages if threshold>self.level),None)
+            return ('growth.target',target[1],target[0]) if target else ('growth.mature',None,None)
+        if self.level>=10:return 'growth.adult',None,None
+        return 'growth.target',('Juvenile' if self.level<5 else 'Adult'),(5 if self.level<5 else 10)
+
     def evolution_progress(self):
         """XP-based progress to the next stage, without changing the XP curve."""
+        if self._pet is not None and not SPECIES[self._pet.species].capabilities.specialization:
+            stages=SPECIES[self._pet.species].stages
+            target=next(((threshold,name) for threshold,name in stages if threshold>self.level),None)
+            if target is None:return 1.0,'Mature growth reached'
+            end,name=target
+            start=max(threshold for threshold,_ in stages if threshold<=self.level)
+            total=sum(50+(level-1)*25 for level in range(start,end))
+            earned=sum(50+(level-1)*25 for level in range(start,self.level))+self.xp
+            return min(1,max(0,earned/total)),f'{name} at level {end}'
         if self.level >= 10:
             return 1.0, 'Adult form reached'
         start, end, name = (1, 5, 'Juvenile') if self.level < 5 else (5, 10, 'Adult')

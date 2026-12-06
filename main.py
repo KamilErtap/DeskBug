@@ -9,7 +9,7 @@ import signal
 import ctypes
 import time
 from animation import CharacterAnimation
-from evolution import stage_for_level
+from species import SPECIES
 from desktop_layer import DesktopLayer, default_backend
 
 from PySide6.QtWidgets import QApplication, QWidget
@@ -22,9 +22,9 @@ from progression import Progression
 from persistence import data_directory, configure_logging, close_logging, log
 from state import Settings
 from pet_manager import PetManager, PetNeeds
-from behavior import turn_towards, step_towards
+from behavior import turn_towards, step_towards, movement_speed, pause_probability, exploration_reward
 from webs import connect_web
-from graphics import draw_webs, draw_home, draw_spider
+from graphics import draw_webs, draw_home, draw_spider, RENDERERS
 
 
 
@@ -60,8 +60,11 @@ class Spider(QWidget):
 
         self.settings = Settings.load()
         self.pet_manager = PetManager()
-        # Selection is data-only in Phase 3.1; only the default Webby is rendered.
-        self.pet = self.pet_manager.default_pet
+        selected=self.pet_manager.selected_pet
+        definition=SPECIES.get(selected.species)
+        self.pet=selected if definition and definition.desktop_ready and definition.capabilities.renderer in RENDERERS else self.pet_manager.default_pet
+        self.definition=SPECIES[self.pet.species]
+        self._pet_sessions={}
         self.state = PetNeeds(self.pet, self.pet_manager.save)
         self.heading = -90.0
         self.speed = 2.2
@@ -81,7 +84,7 @@ class Spider(QWidget):
 
         # Gelisim sistemi
         self.progression = Progression(pet=self.pet, save_callback=self.pet_manager.save)
-        self.character = CharacterAnimation(self.progression.level)
+        self.character = CharacterAnimation(self.progression.level,self.definition.animation_profile)
     
         self.load_icons()
 
@@ -102,7 +105,89 @@ class Spider(QWidget):
         self.desktop_layer = DesktopLayer(self, default_backend())
 
     
+    def switch_pet(self,pet_id):
+        """One QWidget/timer. Persist selection before rebinding live references."""
+        pet=self.pet_manager.get(pet_id)
+        if pet is None:raise KeyError(pet_id)
+        definition=SPECIES.get(pet.species)
+        if not definition or not definition.desktop_ready or definition.capabilities.renderer not in RENDERERS:
+            raise ValueError('This species is not available on the desktop yet')
+        if pet.id==self.pet.id:return
+        next_character=CharacterAnimation(pet.level,definition.animation_profile)
+        was_running=self.timer.isActive()
+        previous_interval=self.timer.interval()
+        self.timer.stop()
+        try:
+            self.pet_manager.select(pet.id)  # Includes both pets' latest state.
+            fields=('x','y','target_x','target_y','heading','rest_frames','scared_frames',
+                    'last_anchor','web_edges','current_icon','sleeping','sleep_requested','sleep_frames')
+            self._pet_sessions[self.pet.id]={key:getattr(self,key) for key in fields}
+            self.pet=pet;self.definition=definition
+            self.state=PetNeeds(pet,self.pet_manager.save)
+            self.progression=Progression(pet=pet,save_callback=self.pet_manager.save)
+            self.character=next_character  # Old one-shot animation has no timer and is detached.
+            session=self._pet_sessions.get(pet.id)
+            if session:
+                for key,value in session.items():setattr(self,key,value)
+            else:
+                self.rest_frames=self.scared_frames=self.sleep_frames=0
+                self.sleeping=self.sleep_requested=False
+                self.web_edges=[];self.last_anchor=self.current_icon=None
+                self.choose_target()
+            self.scared_frames=0  # Transient reactions do not resume after a switch.
+            self.load_home()
+            # Refresh/rebind saved anchor names against current icon coordinates.
+            self.refresh_environment()
+            self._animation_time=time.monotonic()
+            if self.sleeping:self.character.advance(.3,'sleeping',self.progression.level)
+            if hasattr(self,'pet_panel'):self.pet_panel.bind_active_pet()
+            self.update()
+        finally:
+            if was_running:self.timer.start((120 if self.sleeping else 30) if self.pet.id==pet_id else previous_interval)
+
+    def new_game(self, *, confirmed=False):
+        from save_operations import SaveOperations
+        if confirmed is not True:raise PermissionError('Explicit confirmation required')
+        was_running=self.timer.isActive();self.timer.stop()
+        try:
+            backup=SaveOperations(self.pet_manager).new_game(confirmed=True)
+            self._pet_sessions.clear()
+            self.pet=self.pet_manager.default_pet;self.definition=SPECIES[self.pet.species]
+            self.state=PetNeeds(self.pet,self.pet_manager.save)
+            self.progression=Progression(pet=self.pet,save_callback=self.pet_manager.save)
+            self.character=CharacterAnimation(1,self.definition.animation_profile)
+            self.x=self.width()/2;self.y=self.height()/2;self.heading=-90
+            self.rest_frames=self.scared_frames=self.sleep_frames=0
+            self.sleeping=self.sleep_requested=False
+            self.web_edges=[];self.last_anchor=self.current_icon=self.home_icon=None
+            self.home_name=None
+            self.choose_target();self._animation_time=time.monotonic()
+            if hasattr(self,'pet_panel'):
+                self.pet_panel.bind_active_pet()
+                self.pet_panel.eggs_panel.refresh()
+            self.update()
+            return backup
+        finally:
+            if was_running:self.timer.start(30)
+
+    def award_xp(self,amount):
+        if amount>0 and self.progression.add_xp(amount):
+            self.character.trigger('celebrating')
+            if hasattr(self,'pet_panel'):self.pet_panel.show_level_up()
+
+    def record_exploration(self,distance):
+        reward=self.definition.capabilities.exploration_xp
+        if not reward:return
+        previous=self.pet.habitat.get('exploration_distance',0)
+        if not isinstance(previous,(float,int)) or not math.isfinite(previous) or previous<0:previous=0
+        units,carry=exploration_reward(previous,distance)
+        self.pet.habitat['exploration_distance']=carry
+        if units:self.award_xp(units*reward)
+
     def load_home(self):
+        if not self.definition.capabilities.uses_nest:
+            self.home_icon=None;self.home_name=None
+            return
         self.home_file = data_directory() / "home.json"
         self.home_name = self.pet.habitat.get("home_name")
         self.home_icon = next((icon for icon in self.desktop_icons if icon['name'] == self.home_name), None)
@@ -147,7 +232,7 @@ class Spider(QWidget):
             self.sleeping = True
         if not hasattr(self, "pet_panel"):
             return
-        self.pet_panel.message.setText("Returning to the nest for a little rest." if self.home_icon else "Resting here until a nest is available.")
+        self.pet_panel.set_message('returning' if self.home_icon else 'resting')
         self.pet_panel.update_bars()
 
     def load_icons(self):
@@ -230,12 +315,12 @@ class Spider(QWidget):
             self.state.save()
             if hasattr(self, 'pet_panel'):
                 self.pet_panel.update_bars()
-                self.pet_panel.message.setText("Webby is sleeping peacefully…")
+                self.pet_panel.set_message('sleeping',name=self.pet.name)
             if self.state.energy >= 60:
                 self.sleeping = False
                 self.sleep_requested = False
                 if hasattr(self, 'pet_panel'):
-                    self.pet_panel.message.setText("Rested and ready to explore.")
+                    self.pet_panel.set_message('awake')
                 self.choose_target()
 
         self.update()
@@ -251,7 +336,7 @@ class Spider(QWidget):
         if self.character.pauses_movement and not self.sleeping:
             # Continue detecting fright; one-shot poses never suppress avoidance.
             mouse = self.mapFromGlobal(QCursor.pos())
-            if math.hypot(self.x-mouse.x(), self.y-mouse.y()) >= 100:
+            if math.hypot(self.x-mouse.x(), self.y-mouse.y()) >= self.definition.capabilities.cursor_radius:
                 self.character.advance(elapsed, 'idle', self.progression.level, self.settings.animation_speed/100)
                 self.timer.setInterval(30 if self.settings.pet_visible else 120)
                 self.update()
@@ -265,7 +350,7 @@ class Spider(QWidget):
         interval = 120 if self.sleeping or self.rest_frames > 0 or not self.settings.pet_visible else 30
         self.timer.setInterval(interval)
         self.frame_scale = interval / 30
-        profile = stage_for_level(self.progression.level)
+        profile = self.definition.animation_profile(self.progression.level)
         motion_scale = self.frame_scale * self.settings.animation_speed / 100 * profile.speed
 
 
@@ -301,9 +386,7 @@ class Spider(QWidget):
                 self.sleep_frames = 0
 
                 if hasattr(self, "pet_panel"):
-                    self.pet_panel.message.setText(
-                        "Tucked into the nest. Sweet dreams, Webby."
-                    )
+                    self.pet_panel.set_message('nest.sleep')
 
                 self.update()
                 return
@@ -319,7 +402,7 @@ class Spider(QWidget):
         )
 
         # Fare cok yakindaysa kac
-        if mouse_distance < 100:
+        if mouse_distance < self.definition.capabilities.cursor_radius:
             self.scared_frames = 35
             self.rest_frames = 0
 
@@ -335,12 +418,12 @@ class Spider(QWidget):
 
             self.x = max(
                 20,
-                min(self.width() - 20, self.x + vx * 5 * motion_scale)
+                min(self.width() - 20, self.x + vx * self.definition.capabilities.escape_speed * motion_scale)
             )
 
             self.y = max(
                 20,
-                min(self.height() - 20, self.y + vy * 5 * motion_scale)
+                min(self.height() - 20, self.y + vy * self.definition.capabilities.escape_speed * motion_scale)
             )
 
             self.heading = turn_towards(self.heading, math.degrees(math.atan2(vy, vx)), profile.turn_blend)
@@ -367,12 +450,12 @@ class Spider(QWidget):
             # Mutluysa daha fazla ag orer
             web_chance = 0.25 + happiness * 0.007
 
-            if self.current_icon is not None:
+            if self.definition.capabilities.builds_silk and self.current_icon is not None:
                 if random.random() < web_chance:
                     self.connect_web(self.current_icon)
 
             # Enerjisi dustukce daha cok dinlenir
-            rest_chance = 0.15 + (100 - energy) * 0.007
+            rest_chance = pause_probability(energy,self.definition.capabilities.pause_bonus)
 
             if random.random() < rest_chance:
                 self.rest_frames = random.randint(
@@ -385,16 +468,15 @@ class Spider(QWidget):
             food, energy, happiness = self.get_pet_stats()
 
             # Tokluk ve enerji hareketi etkiler
-            food_factor = 0.55 + food / 200
-            energy_factor = 0.55 + energy / 200
-
-            current_speed = self.speed * food_factor * energy_factor
+            current_speed = movement_speed(food,energy,self.speed,1)
 
             # Tamamen hareketsiz kalmasin
             current_speed = max(0.45, current_speed)
 
             self.heading = turn_towards(self.heading, math.degrees(math.atan2(dy, dx)), profile.turn_blend)
+            old_x,old_y=self.x,self.y
             self.x, self.y = step_towards(self.x, self.y, self.target_x, self.target_y, current_speed * motion_scale)
+            self.record_exploration(math.hypot(self.x-old_x,self.y-old_y))
 
 
         self.update()
@@ -411,9 +493,9 @@ class Spider(QWidget):
         )
 
         try:
-            self.draw_webs(painter)
-            self.draw_home(painter)
-            self.draw_spider(painter)
+            if self.definition.capabilities.builds_silk:self.draw_webs(painter)
+            if self.definition.capabilities.uses_nest:self.draw_home(painter)
+            RENDERERS[self.definition.capabilities.renderer](self,painter)
         finally:
             painter.end()
 

@@ -11,21 +11,40 @@ from pet_storage import PetCollectionStore, SCHEMA_VERSION
 class PetManager:
     def __init__(self,directory=None, *, clock=utc_now, incubation_seconds=None):
         self.directory=Path(directory) if directory is not None else data_directory()
+        from save_operations import recover_pending_reset
+        recover_pending_reset(self.directory)
+        self.reset_in_progress=False
         self.store=PetCollectionStore(self.directory/'pets.json')
         data=self.store.load()
         self.load_status=self.store.status
         if data is None:
             data=self._migrate_legacy()
-        self._root=data
-        self._pets={record['id']:Pet.from_record(record) for record in data['pets']}
-        self._selected_id=data['selected_pet_id']
+        self._apply_collection(data)
         duration=Settings.load(self.directory/'settings.json').starter_incubation_seconds if incubation_seconds is None else incubation_seconds
         self.nursery=EggNursery(self,clock,duration)
         # Persist migration/recovery once, never re-import over a valid collection.
         if self.store.status not in ('loaded','future-schema'):
             self.save()
 
+    def _apply_collection(self,data):
+        self._root=data
+        self._pets={record['id']:Pet.from_record(record) for record in data['pets']}
+        self._selected_id=data['selected_pet_id']
+
     def _migrate_legacy(self):
+        from save_operations import BASELINE, fresh_collection
+        from pet_storage import validate_collection, FutureSchemaError
+        baseline=self.directory/BASELINE
+        if baseline.exists():
+            try:
+                return validate_collection(read_json(baseline))
+            except FutureSchemaError:
+                self.store.read_only=True;self.store.status='future-schema'
+                return fresh_collection()
+            except ValueError:
+                # A completed fresh-game/restore operation must never re-import
+                # stale legacy progression, even after collection corruption.
+                return fresh_collection()
         needs=read_json(self.directory/'pet_data.json')
         progress=read_json(self.directory/'progress.json')
         home=read_json(self.directory/'home.json')
@@ -104,9 +123,12 @@ class PetManager:
             raise KeyError(pet_id)
         previous=self._selected_id
         self._selected_id=pet_id
-        if not self.save():
+        try:
+            if not self.save():
+                raise OSError('Could not persist selection')
+        except Exception:
             self._selected_id=previous
-            raise OSError('Could not persist selection')
+            raise
         return self.selected_pet
 
     def update(self,pet_id,**changes):

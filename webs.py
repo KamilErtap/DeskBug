@@ -3,6 +3,8 @@ from behavior import edge_key
 from persistence import log
 
 def connect_web(self, icon):
+    if not self.definition.capabilities.builds_silk:
+        return
     # Ilk ikon agin baslangic noktasi
     if self.last_anchor is None:
         self.last_anchor = icon
@@ -37,13 +39,8 @@ def connect_web(self, icon):
     self.last_anchor = icon
 
     # Yeni ag baglantisi = 10 XP
-    leveled_up = self.progression.add_xp(10)
+    self.award_xp(10)
 
     log.debug("%s", " ".join(str(value) for value in (f"XP: {self.progression.xp}/"
         f"{self.progression.required_xp()} | "
         f"Seviye: {self.progression.level}",)))
-
-    if leveled_up:
-        self.character.trigger('celebrating')
-        if hasattr(self, 'pet_panel'):
-            self.pet_panel.show_level_up()

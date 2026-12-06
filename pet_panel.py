@@ -12,7 +12,10 @@ from PySide6.QtWidgets import (
 
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from state import PetState, Settings
+from localization import Translator
+from persistence import log
 from egg_panel import EggsPanel
+from pets_panel import PetsPanel
 from evolution import SPECIALIZATIONS, SPECIALIZATION_BY_KEY
 from PySide6.QtGui import (
     QIcon,
@@ -32,6 +35,8 @@ class PetPanel(QWidget):
         self.spider = spider
         self.state = spider.state if spider else PetState.load()
         self.settings = spider.settings if spider else Settings.load()
+        self.i18n=Translator(self.settings.language,self)
+        self._reset_busy=False
         self.setFixedWidth(344)
 
         self.setStyleSheet("""
@@ -74,6 +79,9 @@ class PetPanel(QWidget):
                 text-align: center;
             }
 
+            QScrollBar:vertical { background: #1d1b23; width: 8px; margin: 0; }
+            QScrollBar::handle:vertical { background: #51445e; min-height: 24px; border-radius: 4px; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0; }
             QProgressBar::chunk {
                 background-color: #a58abd;
                 border-radius: 6px;
@@ -89,19 +97,19 @@ class PetPanel(QWidget):
         content = QWidget()
         scroll.setWidget(content)
         self.tabs=QTabWidget()
-        self.tabs.setStyleSheet('QTabWidget::pane { border: none; } QTabBar::tab { padding: 9px 22px; color: #a99ab4; background: #24202b; } QTabBar::tab:selected { color: #e3d4ed; background: #352c40; border-bottom: 2px solid #b79acd; }')
+        self.tabs.setStyleSheet('QTabWidget::pane { border: none; } QTabBar::tab { padding: 9px 12px; color: #a99ab4; background: #24202b; } QTabBar::tab:selected { color: #e3d4ed; background: #352c40; border-bottom: 2px solid #b79acd; }')
         self.tabs.addTab(scroll,'Webby')
         outer.addWidget(self.tabs)
         layout = QVBoxLayout(content)
         layout.setSpacing(9)
         layout.setContentsMargins(20, 18, 20, 18)
 
-        title = QLabel("Webby")
+        title = self.title = QLabel("Webby")
         title.setObjectName("title")
         title.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(title)
 
-        subtitle = QLabel("YOUR LITTLE DESKTOP COMPANION")
+        subtitle = self.i18n.label('subtitle')
         subtitle.setStyleSheet("color: #9d91aa; font-size: 10px; letter-spacing: 1px;")
         subtitle.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(subtitle)
@@ -111,7 +119,7 @@ class PetPanel(QWidget):
         self.progression = None
 
         self._displayed_level = None
-        self.level_label = QLabel("Level 1 · Baby")
+        self.level_label = self.i18n.label('level',level=1,stage=self.i18n.stage('Baby'))
         self.level_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
@@ -131,7 +139,7 @@ class PetPanel(QWidget):
         self.evolution_bar.setTextVisible(False)
         self.evolution_bar.setFixedHeight(5)
         layout.addWidget(self.evolution_bar)
-        self.specialization_button = QPushButton("Paths awaken at level 10")
+        self.specialization_button = self.i18n.button('path.locked')
         self.specialization_button.clicked.connect(self.open_evolution)
         layout.addWidget(self.specialization_button)
         self.level_feedback = QLabel()
@@ -153,20 +161,20 @@ class PetPanel(QWidget):
         self.energy_bar = QProgressBar()
         self.happiness_bar = QProgressBar()
 
-        layout.addWidget(QLabel("Nourishment"))
+        layout.addWidget(self.i18n.label('food'))
         layout.addWidget(self.food_bar)
 
-        layout.addWidget(QLabel("Energy"))
+        layout.addWidget(self.i18n.label('energy'))
         layout.addWidget(self.energy_bar)
 
-        layout.addWidget(QLabel("Happiness"))
+        layout.addWidget(self.i18n.label('happiness'))
         layout.addWidget(self.happiness_bar)
 
         buttons = QHBoxLayout()
 
-        feed_button = QPushButton("Feed")
-        sleep_button = QPushButton("Rest")
-        love_button = QPushButton("Pet")
+        feed_button = self.i18n.button('feed')
+        sleep_button = self.i18n.button('rest')
+        love_button = self.i18n.button('pet')
 
         buttons.addWidget(feed_button)
         buttons.addWidget(sleep_button)
@@ -174,29 +182,35 @@ class PetPanel(QWidget):
 
         layout.addLayout(buttons)
 
-        self.message = QLabel("A quiet little life among your icons.")
+        self.message = self.i18n.label('quiet')
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.message.setWordWrap(True)
         self.message.setMinimumHeight(36)
         self.message.setStyleSheet("color: #b5a7bf; font-size: 12px;")
         layout.addWidget(self.message)
-        settings_label = QLabel("DESKTOP ATMOSPHERE")
+        settings_content=QWidget()
+        settings_layout=QVBoxLayout(settings_content)
+        settings_layout.setContentsMargins(20,18,20,18);settings_layout.setSpacing(12)
+        layout=settings_layout
+        settings_label = self.i18n.label('settings')
         settings_label.setStyleSheet("color: #9d91aa; font-size: 10px; letter-spacing: 1px;")
         layout.addWidget(settings_label)
         self.mode_combo = QComboBox()
-        self.mode_combo.addItem('Desktop · behind applications', 'desktop')
-        self.mode_combo.addItem('Overlay · always on top', 'overlay')
+        self.mode_combo.addItem('', 'desktop')
+        self.i18n.bind(self.mode_combo,'mode.desktop',('item',0))
+        self.mode_combo.addItem('', 'overlay')
+        self.i18n.bind(self.mode_combo,'mode.overlay',('item',1))
         self.mode_combo.setCurrentIndex(self.mode_combo.findData(self.settings.rendering_mode))
-        self.mode_combo.setAccessibleName('Rendering mode')
+        self.i18n.bind(self.mode_combo,'mode.label','setAccessibleName')
         self.mode_combo.setStyleSheet('QComboBox { background: #302a3b; padding: 7px; border: 1px solid #494051; border-radius: 6px; } QComboBox QAbstractItemView { background: #302a3b; selection-background-color: #45384f; }')
         layout.addWidget(self.mode_combo)
-        self.layer_status = QLabel('Desktop mode waits for Explorer when unavailable.')
+        self.layer_status = self.i18n.label('layer.wait')
         self.layer_status.setWordWrap(True)
         self.layer_status.setStyleSheet('color: #b5a7bf; font-size: 11px;')
         layout.addWidget(self.layer_status)
         self.mode_combo.currentIndexChanged.connect(self.change_settings)
         self.pet_toggle = QCheckBox("Show Webby")
-        self.web_toggle = QCheckBox("Silk and nest")
+        self.web_toggle = self.i18n.bind(QCheckBox(),'silk')
         self.pet_toggle.setChecked(self.settings.pet_visible)
         self.web_toggle.setChecked(self.settings.web_visible)
         toggles = QHBoxLayout()
@@ -209,12 +223,12 @@ class PetPanel(QWidget):
         self.speed_slider.setRange(50,150)
         self.speed_slider.setSingleStep(10)
         self.speed_slider.setValue(self.settings.animation_speed)
-        self.speed_slider.setAccessibleName("Animation speed")
+        self.i18n.bind(self.speed_slider,'speed.label','setAccessibleName')
         layout.addWidget(self.speed_slider)
         self.pet_toggle.toggled.connect(self.change_settings)
         self.web_toggle.toggled.connect(self.change_settings)
         self.speed_slider.valueChanged.connect(self.change_settings)
-        self.speed_label.setText(f"Animation pace · {self.settings.animation_speed}%")
+        self.i18n.set_text(self.speed_label,'speed',speed=self.settings.animation_speed)
 
         feed_button.clicked.connect(self.feed)
         sleep_button.clicked.connect(self.sleep)
@@ -227,13 +241,80 @@ class PetPanel(QWidget):
         self.needs_timer = QTimer(self)
         self.needs_timer.timeout.connect(self.update_needs)
         self.needs_timer.start(60000)
-        self.eggs_panel=EggsPanel(spider.pet_manager if spider else None,self)
-        self.tabs.addTab(self.eggs_panel,'Eggs')
+        self.eggs_panel=EggsPanel(spider.pet_manager if spider else None,self,translator=self.i18n)
+        self.tabs.addTab(self.eggs_panel,'')
+        self.i18n.bind(self.tabs,'eggs',('tab',1))
+        self.pets_panel=PetsPanel(spider.pet_manager if spider else None,
+                                 spider.switch_pet if spider else lambda _:None,
+                                 (lambda:spider.pet.id) if spider else lambda:None,self,translator=self.i18n)
+        self.tabs.addTab(self.pets_panel,'')
+        self.i18n.bind(self.tabs,'pets',('tab',2))
+        self._webby_content=content
         self._webby_panel_height=content.sizeHint().height()+36
         self._resize_for_tab(0)
         self.tabs.currentChanged.connect(self._resize_for_tab)
+        self.language_combo=QComboBox()
+        self.language_combo.addItem('English','en');self.language_combo.addItem('Türkçe','tr')
+        self.language_combo.setCurrentIndex(self.language_combo.findData(self.settings.language))
+        layout.addWidget(self.i18n.label('language'));layout.addWidget(self.language_combo)
+        self.language_combo.currentIndexChanged.connect(self.change_language)
+        self.new_game_button=self.i18n.button('newgame')
+        self.i18n.bind(self.new_game_button,'newgame.tip','setToolTip')
+        self.new_game_button.clicked.connect(self.confirm_new_game)
+        self.new_game_button.setEnabled(spider is not None and not spider.pet_manager.store.read_only)
+        layout.addWidget(self.new_game_button)
+        layout.addStretch()
+        settings_scroll=QScrollArea();settings_scroll.setWidgetResizable(True)
+        settings_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        settings_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        settings_scroll.setWidget(settings_content)
+        self.tabs.addTab(settings_scroll,'')
+        self.i18n.bind(self.tabs,'settings',('tab',3))
+        self.i18n.changed.connect(self.retranslate_dynamic)
+        if spider:self.bind_active_pet()
 
     
+    def set_message(self,key,**params):
+        self.i18n.set_text(self.message,key,**params)
+
+    def change_language(self):
+        language=self.language_combo.currentData()
+        previous=self.settings.language
+        self.settings.language=language
+        if not self.settings.save():
+            self.settings.language=previous
+            self.language_combo.blockSignals(True)
+            self.language_combo.setCurrentIndex(self.language_combo.findData(previous))
+            self.language_combo.blockSignals(False)
+            self.set_message('error.save');return
+        self.i18n.set_language(language)
+
+    def retranslate_dynamic(self):
+        self.update_progression()
+        if not self.level_feedback.isHidden():
+            level=self.progression.level
+            self.level_feedback.setText(self.i18n.text('level.up',level=level,stage=self.i18n.stage(self.progression.stage()))+
+                (self.i18n.text('paths.unlocked') if self.progression.specialization_unlocked and self.progression.specialization is None else ''))
+        self.pets_panel.refresh();self.eggs_panel.refresh()
+        self._webby_content.layout().invalidate()
+        self._webby_panel_height=max(self._webby_content.sizeHint().height(),self._webby_content.layout().totalHeightForWidth(328))+40
+        self._resize_for_tab(self.tabs.currentIndex())
+
+    def confirm_new_game(self):
+        if self._reset_busy or self.spider is None:return
+        self._reset_busy=True;self.new_game_button.setEnabled(False)
+        dialog=NewGameDialog(self.i18n,self)
+        try:
+            if dialog.exec()==QDialog.DialogCode.Accepted:
+                try:
+                    backup=self.spider.new_game(confirmed=True)
+                    self.set_message('newgame.success',path=str(backup))
+                except (OSError,ValueError,RuntimeError):
+                    log.exception('New Game failed')
+                    self.set_message('newgame.error')
+        finally:
+            dialog.deleteLater();self._reset_busy=False;self.new_game_button.setEnabled(not self.spider.pet_manager.store.read_only)
+
     def _resize_for_tab(self,index):
         height=self._webby_panel_height if index==0 else 520
         self.resize(344,min(height,self.screen().availableGeometry().height()-48))
@@ -259,17 +340,47 @@ class PetPanel(QWidget):
         self.settings.pet_visible = self.pet_toggle.isChecked()
         self.settings.web_visible = self.web_toggle.isChecked()
         self.settings.animation_speed = self.speed_slider.value()
-        self.speed_label.setText(f"Animation pace · {self.settings.animation_speed}%")
+        self.i18n.set_text(self.speed_label,'speed',speed=self.settings.animation_speed)
         self.settings.save()
         if self.spider:
             self.spider.apply_settings()
+
+    def bind_active_pet(self):
+        if self.spider is None:return
+        for animation in self.bar_animations.values():animation.stop()
+        for dialog in self.findChildren(EvolutionDialog):dialog.reject()
+        self.state=self.spider.state
+        self.progression=self.spider.progression
+        self._displayed_level=None
+        self.level_feedback.hide()
+        pet=self.spider.pet
+        self.title.setText(pet.name)
+        self.setWindowTitle('DeskBug - '+pet.name)
+        self.tabs.setTabText(0,pet.name)
+        self.i18n.set_text(self.pet_toggle,'show.pet',name=pet.name)
+        self.specialization_button.setVisible(self.spider.definition.capabilities.specialization)
+        self.web_toggle.setEnabled(self.spider.definition.capabilities.builds_silk)
+        self.i18n.bind(self.web_toggle,'silk.tip','setToolTip')
+        self.set_message('exploring',name=pet.name)
+        for bar,value in ((self.food_bar,self.food),(self.energy_bar,self.energy),(self.happiness_bar,self.happiness)):bar.setValue(value)
+        self.update_bars();self.update_progression()
+        self.needs_timer.start(60000)
+        if hasattr(self.spider,'tray'):
+            self.spider.tray.setToolTip('DeskBug - '+pet.name)
+            self.i18n.set_text(self.spider.tray.open_action,'visit',name=pet.name)
+        self.pets_panel.refresh()
+        self._webby_content.layout().invalidate()
+        self._webby_panel_height=self._webby_content.sizeHint().height()+36
+        if self.tabs.currentIndex()==0:self._resize_for_tab(0)
 
     def set_progression(self, progression):
         self.progression = progression
         self.update_progression()
 
     def update_progression(self):
+        if hasattr(self,'pets_panel') and self.pets_panel.isVisible():self.pets_panel.refresh()
         if self.progression is None:
+            self.i18n.set_text(self.level_label,'level',level=1,stage=self.i18n.stage('Baby'))
             return
 
         level = self.progression.level
@@ -278,21 +389,21 @@ class PetPanel(QWidget):
         self._displayed_level = level
         fraction, goal = self.progression.evolution_progress()
         self.evolution_bar.setValue(round(fraction*1000))
-        self.evolution_label.setText(f"{goal}  ·  {round(fraction*100)}%")
+        self.i18n.set_text(self.evolution_label,'progress',goal=self.i18n.goal(self.progression),percent=round(fraction*100))
         selected = self.progression.specialization
         path = SPECIALIZATION_BY_KEY.get(selected) if isinstance(selected,str) else None
         if selected is not None:
-            self.specialization_button.setText(path.name if path else 'Saved path · unavailable in this version')
+            self.i18n.set_text(self.specialization_button,'path.'+selected if path else 'path.unknown')
         elif self.progression.specialization_unlocked:
-            self.specialization_button.setText('Choose an evolution path')
+            self.i18n.set_text(self.specialization_button,'path.choose')
         else:
-            self.specialization_button.setText('Explore paths · unlock at level 10')
+            self.i18n.set_text(self.specialization_button,'path.locked')
         xp = self.progression.xp
         required = self.progression.required_xp()
         stage = self.progression.stage()
 
         self.level_label.setText(
-            f"Level {level}  ·  {stage}"
+            self.i18n.text('level',level=level,stage=self.i18n.stage(stage))
         )
 
         self.xp_bar.setRange(0, required)
@@ -307,12 +418,13 @@ class PetPanel(QWidget):
         if self.progression is None:
             return
         level = self.progression.level
-        self.level_feedback.setText(f"Level {level} reached · {self.progression.stage()}" +
-                                    (" · Evolution paths unlocked!" if level >= 10 and self.progression.specialization is None else ""))
+        self.level_feedback.setText(self.i18n.text('level.up',level=level,stage=self.i18n.stage(self.progression.stage()))+
+                                    (self.i18n.text('paths.unlocked') if self.progression.specialization_unlocked and self.progression.specialization is None else ''))
         self.level_feedback.show()
-        self.message.setText("A little older, a little more wonderful.")
+        self.set_message('older')
 
     def open_evolution(self):
+        if self.spider and not self.spider.definition.capabilities.specialization:return
         if self.progression is None:
             return
         dialog = EvolutionDialog(self.progression, self)
@@ -360,23 +472,27 @@ class PetPanel(QWidget):
         self.save_state()
 
     def feed(self):
+        previous=self.food
         self.food = min(100, self.food + 20)
-        self.message.setText("A small meal, happily received.")
+        self.set_message('fed')
         if self.spider:
             self.spider.character.trigger('eating')
+            if self.food>previous:self.spider.award_xp(self.spider.definition.capabilities.feed_xp)
         self.update_bars()
 
     def sleep(self):
         if self.spider:
             self.spider.request_sleep()
         else:
-            self.message.setText("Webby is resting.")
+            self.set_message('resting')
 
     def love(self):
+        previous=self.happiness
         self.happiness = min(
             100, self.happiness + 15
         )
-        self.message.setText("Webby feels a little more loved.")
+        self.set_message('loved')
+        if self.spider and self.happiness>previous:self.spider.award_xp(self.spider.definition.capabilities.affection_xp)
         self.update_bars()
 
     def update_needs(self):
@@ -394,22 +510,24 @@ class EvolutionDialog(QDialog):
     def __init__(self, progression, parent=None):
         super().__init__(parent)
         self.progression = progression
+        self.i18n=parent.i18n if parent is not None and hasattr(parent,'i18n') else Translator(parent=self)
         self.selected_key = None
-        self.setWindowTitle("Webby's next chapter")
+        name=progression._pet.name if progression._pet is not None else 'Webby'
+        self.i18n.bind(self,'evo.window','setWindowTitle',name=name)
         self.setFixedWidth(344)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20,20,20,20)
         layout.setSpacing(12)
-        title = QLabel("A path of your own")
+        title = self.i18n.label('evo.title')
         title.setStyleSheet("font-size: 21px; color: #c4aedb; font-weight: bold;")
         layout.addWidget(title)
-        intro = QLabel("Choose Webby's lifelong identity. Selection is permanent; special abilities are planned for a future phase.")
+        intro = self.i18n.label('evo.intro',name=name)
         intro.setWordWrap(True)
         layout.addWidget(intro)
         self.group = QButtonGroup(self)
         self.cards = {}
         for item in SPECIALIZATIONS:
-            button = QPushButton(item.name + "\n" + item.description)
+            button = QPushButton()
             button.setStyleSheet("QPushButton { text-align: left; padding: 12px; font-size: 12px; } QPushButton:checked { border: 1px solid #c4aedb; background: #45384f; }")
             button.setCheckable(True)
             button.setChecked(progression.specialization == item.key)
@@ -418,36 +536,66 @@ class EvolutionDialog(QDialog):
             self.group.addButton(button)
             self.cards[item.key] = button
             layout.addWidget(button)
-        self.detail = QLabel("Implemented: saved path identity.\nPlanned: specialization abilities.")
+        self.detail = self.i18n.label('evo.base')
         self.detail.setWordWrap(True)
         self.detail.setStyleSheet("color: #b5a7bf; font-size: 12px;")
         layout.addWidget(self.detail)
-        self.status = QLabel("Available at level 10." if not progression.specialization_unlocked else
-                             "Your path is already saved." if progression.specialization is not None else "Select a path to review its future direction.")
+        self.status=self.i18n.label('evo.level' if not progression.specialization_unlocked else 'evo.saved' if progression.specialization is not None else 'evo.review')
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.confirm = QPushButton("Choose this path permanently")
+        self.confirm = self.i18n.button('evo.confirm')
         self.confirm.setEnabled(False)
         self.confirm.clicked.connect(self.commit)
         layout.addWidget(self.confirm)
-        close = QPushButton("Close" if progression.specialization is not None else "Decide later")
+        close = self.i18n.button('close' if progression.specialization is not None else 'later')
         close.clicked.connect(self.reject)
         layout.addWidget(close)
+        self.i18n.changed.connect(self.retranslate)
+        self.retranslate()
+
+    def retranslate(self):
+        for item in SPECIALIZATIONS:
+            self.i18n.set_text(self.cards[item.key],'path.card',path=self.i18n.text('path.'+item.key),description=self.i18n.text('path.'+item.key+'.description'))
+        if self.selected_key:self.choose(self.selected_key)
 
     def choose(self, key):
         if self.progression.specialization is not None or not self.progression.specialization_unlocked:
             return
         self.selected_key = key
         item = SPECIALIZATION_BY_KEY[key]
-        self.detail.setText(f"Implemented: {item.name} identity, saved across restarts.\nPlanned: {item.planned}")
-        self.status.setText("Abilities have no gameplay effect in Phase 2.")
+        self.i18n.set_text(self.detail,'evo.detail',path=self.i18n.text('path.'+key),planned=self.i18n.text('path.'+key+'.planned'))
+        self.i18n.set_text(self.status,'evo.no.effect')
         self.confirm.setEnabled(True)
 
     def commit(self):
         if self.progression.select_specialization(self.selected_key):
             self.accept()
         else:
-            self.status.setText("Could not save this choice. Check the local log and try again.")
+            self.i18n.set_text(self.status,'error.save')
+
+
+class NewGameDialog(QDialog):
+    def __init__(self,translator,parent=None):
+        super().__init__(parent)
+        self.i18n=translator
+        self.setFixedWidth(344)
+        translator.bind(self,'newgame.title','setWindowTitle')
+        layout=QVBoxLayout(self);layout.setContentsMargins(20,20,20,20);layout.setSpacing(14)
+        self.explanation=translator.label('newgame.explain');self.explanation.setWordWrap(True);layout.addWidget(self.explanation)
+        self.cancel=translator.button('cancel');self.cancel.setDefault(True);self.cancel.clicked.connect(self.reject)
+        self.confirm=translator.button('newgame.confirm');self.confirm.clicked.connect(self.accept)
+        layout.addWidget(self.cancel);layout.addWidget(self.confirm)
+        translator.changed.connect(self.fit_text)
+        self.fit_text()
+
+    def showEvent(self,event):
+        super().showEvent(event)
+        self.fit_text()
+
+    def fit_text(self):
+        self.ensurePolished();self.explanation.ensurePolished()
+        self.explanation.setMinimumHeight(self.explanation.heightForWidth(304))
+        self.adjustSize()
 
 
 def create_tray_icon():
@@ -498,13 +646,13 @@ def setup_pet_tray(app, spider=None):
         }
     """)
 
-    open_action = QAction("Visit Webby", menu)
+    open_action = panel.i18n.bind(QAction(menu),'visit',name=panel.spider.pet.name if panel.spider else 'Webby')
     open_action.triggered.connect(panel.open_panel)
     menu.addAction(open_action)
 
     menu.addSeparator()
 
-    quit_action = QAction("Quit DeskBug", menu)
+    quit_action = panel.i18n.bind(QAction(menu),'quit')
     quit_action.triggered.connect(app.quit)
     menu.addAction(quit_action)
 
@@ -522,5 +670,10 @@ def setup_pet_tray(app, spider=None):
     # Referanslari koru
     tray.pet_menu = menu
     tray.pet_panel = panel
+    tray.open_action = open_action
+    if spider is not None:
+        spider.tray=tray
+        tray.setToolTip("DeskBug - "+spider.pet.name)
+        panel.i18n.set_text(open_action,'visit',name=spider.pet.name)
 
     return panel, tray

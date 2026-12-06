@@ -10,7 +10,8 @@ DURATIONS = {'waking': 1.2, 'eating': 1.8, 'celebrating': 2.2}
 STATES = ('idle', 'walking', 'frightened', 'sleeping', 'waking', 'eating', 'celebrating')
 
 class CharacterAnimation:
-    def __init__(self, level=1):
+    def __init__(self, level=1, profile_provider=stage_for_level):
+        self.profile_provider = profile_provider
         self.state = 'idle'
         self.base_state = 'idle'
         self.weights = {key: float(key == 'idle') for key in STATES}
@@ -18,7 +19,7 @@ class CharacterAnimation:
         self.event = None
         self.remaining = 0.0
         self.pending_celebration = False
-        self.profile = stage_for_level(level)
+        self.profile = self.profile_provider(level)
         self.appearance = dict(vars(self.profile))
 
     def trigger(self, event):
@@ -57,7 +58,7 @@ class CharacterAnimation:
         blend = -math.expm1(-seconds * 9 * pace)
         for key in self.weights:
             self.weights[key] += (float(key == self.state) - self.weights[key]) * blend
-        self.profile = stage_for_level(level)
+        self.profile = self.profile_provider(level)
         morph = -math.expm1(-seconds * 3)
         for key, target in vars(self.profile).items():
             old = self.appearance[key]

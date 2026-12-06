@@ -12,7 +12,8 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from animation import CharacterAnimation
-from graphics import draw_spider, draw_webs, draw_home
+from graphics import draw_spider, draw_webs, draw_home, draw_caterpillar
+from species import SPECIES
 
 
 def benchmark():
@@ -42,5 +43,20 @@ def benchmark():
     render_seconds=time.process_time()-start
     print(f'Controller (tracemalloc enabled): {controller_seconds/50000*1e6:.1f} us/tick; retained allocation change: {retained} bytes after 50,000 ticks')
     print(f'1536x864 offscreen surface, 25 silk edges + nest + Adult: {render_seconds/300*1000:.2f} ms/frame CPU average (300 frames)')
+
+    caterpillar=CharacterAnimation(1,SPECIES['caterpillar'].animation_profile)
+    pet.character=caterpillar;pet.heading=0
+    start=time.process_time()
+    for _ in range(50000):caterpillar.advance(.03,'walking')
+    print(f'Caterpillar controller: {(time.process_time()-start)/50000*1e6:.1f} us/tick CPU average (50,000 ticks)')
+    start=time.process_time()
+    for _ in range(300):
+        image.fill(Qt.GlobalColor.transparent)
+        painter=QPainter(image)
+        try:
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            draw_caterpillar(pet,painter)
+        finally:painter.end()
+    print(f'Caterpillar, same 1536x864 surface, no silk: {(time.process_time()-start)/300*1000:.2f} ms/frame CPU average (300 frames)')
 
 if __name__=='__main__':benchmark()

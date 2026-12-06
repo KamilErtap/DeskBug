@@ -44,12 +44,15 @@ Rotating diagnostics live in `deskbug.log` in the same directory (512 KiB, two b
 - `webs.py`: bounded web construction, duplicate detection, and XP rewards.
 - `graphics.py`: procedural spider, silk and nest painting.
 - `pet_panel.py`: compact management panel and tray.
+- `pets_panel.py`: owned pet cards and active companion selection.
+- `localization.py`: stable English/Turkish UI catalog and runtime text bindings.
+- `save_operations.py`, `save_tools.py`: verified backups, New Game transactions and offline restore.
 
 No new runtime dependency was added. Prefer small changes and keep simulation calculations independent of Qt where practical. Do not run development tests against real pet saves.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py eggs.py incubation.py egg_panel.py
+.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py eggs.py incubation.py egg_panel.py pets_panel.py localization.py save_operations.py save_tools.py
 ```
 
 Tests isolate saves in temporary directories and use Qt's offscreen platform with mocked desktop icons. They cover progression, malformed saves, settings validation, movement bounds, needs, sleep recovery, duplicate webs, icon removal/rebinding, and rendering. Offscreen rendering may need an explicitly registered system font because the offscreen Windows backend does not discover fonts in some environments.
@@ -258,3 +261,110 @@ Malformed primary saves, including invalid egg timestamps or relationships, reco
 Run the full unittest command above. Egg tests use injected clocks and temporary directories (no sleeping or live desktop enumeration). They cover timing boundaries, offline time, UTC offsets, backward clock changes and progress floors, invalid timestamps/durations/species, explicit hatch gating, claim uniqueness, duplicate records, repeated/restarted hatch calls, failed claim/hatch rollback, interrupted/uncertain saves before/after replacement, backup recovery, legacy file preservation, future nested schemas, configuration, UI states and refresh-timer cleanup. The existing Windows COM/DPI, desktop-layering, animation, progression, migration and shutdown suites remain in the regression run.
 
 Live Windows checks remain focused: confirm the new tab and cards fit at 125% (and on a short screen), claim once, close/reopen after two minutes, explicitly hatch once, restart and confirm the Hatched card plus exactly one visible Webby. Check Hatch/claim retry feedback if the data folder is temporarily unwritable using a disposable profile, and confirm Desktop/Overlay, icon alignment and click-through remain unchanged. Automated offscreen tests do not establish native Windows composition or actual monitor scaling. No real saves are opened or modified during development tests.
+
+
+## Phase 3.3: caterpillar companion and active selection
+
+Branch: `feature/caterpillar`, based on verified Phase 3.2 commit `6966b5d`. This section supersedes the earlier phases' data-only selection and caterpillar-not-rendered policies. No dependencies, persistence schema upgrades or destructive migrations were added.
+
+### Play and switching
+
+Open **Pets** in the tray panel. Every owned pet card shows name, species, level, life stage and nourishment/energy/happiness. **Bring to desktop** activates a supported companion; the active card says **On your desktop**. Hatch the existing starter egg in Eggs to unlock Moss, then choose it in Pets. Hatching still does not switch pets automatically.
+
+The existing selected_pet_id now controls the visible pet after restart. Switching never creates a pet: the manager saves the new selection and both pets' latest state, then the existing QWidget is rebound to the chosen model, needs adapter, progression and character controller. Selection-write failure leaves the previous selection, references and timer intact. The prior animation controller is detached (it owns no timers); stat animations are stopped and the panel, care controls, tab title and tray text update immediately. The same HWND, click-through flags, Desktop/Overlay settings and movement/layer timers remain in use. Unsupported stored species fall back to Webby for rendering without deleting the saved record/selection; their cards are unavailable. User-facing switches go through the overlay's `switch_pet(id)`, not raw data-only `PetManager.select`.
+
+Only the active pet's needs decay, sleep recovers energy and behaviors run. Inactive pets freeze safely; no offline needs decay or unattended simulation is introduced. The active needs-minute timer restarts when switching. Runtime position, target/rest/sleep flags and silk anchors are cached by pet ID for the session. A newly activated pet starts at the current desktop position and chooses its own target. Temporary eating, fright and celebration poses are not resumed when returning to a pet; a saved in-session sleep flag restores sleeping. Position/session caches are not written every frame or restored across application restarts, matching the existing startup-position policy.
+
+### Caterpillar character and mechanics
+
+Moss uses the same time-based CharacterAnimation blend controller and QPainter rendering architecture. Soft green overlapping segments form a rounded body with tiny legs, antennae, a two-eye face and restrained highlights. Walking uses alternating segment waves; idle/resting breathes gently, fright contracts the body, sleeping curls it, waking stretches, and eating brings a leaf to the face. Level celebrations remain subtle. Growth changes size slightly and uses Young/Growing/Mature stage labels; **no caterpillar metamorphosis** is implemented.
+
+Species capabilities control renderer, silk/nest use, specialization access, cursor reaction radius, escape pace, pause probability and XP sources. Moss crawls more slowly than Webby, pauses more often, and sleeps in place at low energy or when Rest is requested. It receives **2 XP per 200 logical pixels of ordinary exploration**, with fractional distance carried in habitat metadata, **2 XP for feeding that actually improves nourishment**, and **1 XP for affection that actually improves happiness**. Full/fully happy pets cannot repeatedly earn care XP without receiving a benefit. Cursor escape travel does not award exploration XP. The existing per-level XP curve is reused. Caterpillars do not build silk or receive spider specializations; the specialization selector is hidden for them. Both pets keep independent stats, XP, level, evolution dictionaries and egg relationships.
+
+Webby's silk construction, stage profiles, nest/home, specialization choice and cursor avoidance remain enabled. Webs and nests are **not painted while a caterpillar is active**; their data is not reassigned to Moss. Silk visibility controls are disabled for Moss and restored when Webby returns. Existing session webs are cached and rebound by icon names on return, so moved icons update endpoints and missing anchors are dropped. A missing Explorer scan retains known anchors as before. Webs remain session-only, as in previous phases: they do not survive quitting; the saved home/nest name does. No permanent Webby home/evolution data is reset on a switch.
+
+### Files changed
+
+| Files | Change |
+| --- | --- |
+| `main.py` | Single-window binding, safe switching, session cache, capability dispatch and exploration XP |
+| `pet_manager.py` | Selection rollback on exceptions as well as failed-write results |
+| `species.py`, `animation.py`, `behavior.py` | Capabilities, species growth/movement profiles and shared time-based controller/pure gait helpers |
+| `graphics.py`, `webs.py` | Caterpillar painter, renderer registry, silk capability gating and shared level-up feedback |
+| `progression.py` | Species stage/growth and spider-only specialization gating |
+| `pet_panel.py`, new `pets_panel.py` | Owned pet cards, live active-state binding and care XP |
+| `egg_panel.py`, `desktop_layer.py` | Species-neutral status text; no native window API or icon coordinate changes |
+| New `tests/test_caterpillar.py` | Logic, renderer, switching, failure, restart and shutdown regressions |
+| `tests/test_pet_ecosystem.py` | Update two previous data-only-selection assertions to the new active-selection policy |
+| `tests/benchmark_animation.py`, `README.md` | Reproducible caterpillar timing and documentation |
+
+### Validation, performance and limits
+
+Run the full unittest and compile commands above. Phase 3.3 covers species movement/pause differences, deterministic body waves, time-based blending, all seven caterpillar animation renders, independent care/XP, sleep/wake, selection persistence with a real hatched identity, manager failure/exception rollback, unchanged HWND/timer counts after repeated switches, old-controller release, web hiding/restoration after icon movement, Desktop/Overlay input flags, Pets cards, unknown-species fallback and a timed full-application subprocess that restores a selected hatch, switches and shuts down cleanly. The original regressions remain; only the two assertions specifically enforcing Phase 3.1's deliberately deferred caterpillar activation changed. Tests use temporary saves and mocked shell enumeration; no real saves or desktop files are modified.
+
+No new recurring timer or background worker was added. Owned pet cards refresh through the panel's existing timer only when visible; inactive pets have no animation timers/controllers. There is one desktop painting pass. Normal motion keeps the existing 30 ms interval and resting/sleeping/hidden behavior uses 120 ms. The existing 5-second nursery and one-second desktop-layer checks are unchanged. The local offscreen benchmark measured the caterpillar controller at roughly **10 microseconds/tick** across 50,000 ticks (without allocation tracing) and caterpillar drawing on a cleared **1536×864** surface at roughly **0.47 ms/frame** across 300 frames. The Webby/25-web/nest frame on the same machine was about 1.41 ms; its controller figure includes tracing and is not directly comparable. These are CPU microbenchmarks, not Windows compositor/idle CPU guarantees.
+
+Focused live Windows checks at 125% remain necessary:
+
+1. Hatch Moss, use Pets to switch Webby → Moss → Webby repeatedly, and verify exactly one creature with no stale silk/sprite pixels or focus theft.
+2. Check Moss's readable gait, cursor reaction, Feed/Pet/Rest and sleep/wake. Restart with Moss selected; confirm its name/stats/XP and hatched identity remain correct.
+3. Preserve Webby's silk/home/path, switch to Moss, move desktop icons, then return to Webby. Verify only surviving anchors rebind and its specialization remains intact.
+4. Exercise Desktop/Overlay and visibility in both species. Verify icon alignment and click-through, VS Code occlusion, tray access, monitor/scale changes and Ctrl+Alt+Q. COM/DPI initialization and native layering APIs have not changed in this phase.
+5. Quit with either pet active, with Eggs/Pets visible and after multiple switches. Confirm a clean exit and normal idle CPU on target hardware.
+
+Limitations remain: one primary-monitor creature, session-only silk, no inactive/offline needs simulation, no multiple simultaneous DeskBug writers, no breeding or metamorphosis, no new species and no pixel-art engine replacement. Phase 3.4 is not started.
+
+
+## Phase 3.3.5: English/Turkish and safe New Game
+
+Continue on `feature/caterpillar`. All existing gameplay remains available; Phase 3.4 is not started. A separate **Settings / Ayarlar** tab now holds rendering/visibility/animation preferences, language and New Game. Care, Eggs and Pets remain in their existing relative tab order.
+
+### Localization
+
+Choose **Language → English / Türkçe** in Settings. The preference (`language: "en"` or `"tr"`) is saved in settings.json and defaults to English for existing configurations. Labels, current messages, tabs, mode descriptions, tooltips, accessibility text, tray actions, egg cards, owned pets, growth labels, evolution paths and confirmation dialogs update without restarting. The confirmation text sizes itself after Qt applies its font/style so the backup/reset warning remains fully readable. Turkish catalog text is UTF-8 and the UI uses Segoe UI.
+
+Translations live under stable semantic keys in `localization.py`. Translator owns weak widget/property bindings; language changes re-render the keys and notify dynamic views. There is no runtime search-and-replace of English text or distributed language branching. Model species IDs, UUIDs, egg relationships, save keys and progression values remain untouched. Pet names (including Webby, Moss and user-defined Unicode names) are inserted unchanged. Known species/stage/rarity labels are translated; unfamiliar user/custom metadata is preserved as supplied. Technical exception details remain in the local log; player-facing failures use localized, actionable messages. Restore CLI diagnostics remain developer-oriented English.
+
+### New Game policy
+
+**New Game / Yeni Oyun** requires a modal confirmation explaining the complete reset and the preserved preferences. Cancel is the default button; merely opening or cancelling it does not create a backup or change progress. After explicit confirmation:
+
+- Exactly one Webby starts at level **1**, XP **0**, hunger **15** (nourishment 85), energy **75**, happiness **90**.
+- No specialization, caterpillars, eggs, egg progress or previous claim state remains active. The player may explicitly claim one starter egg again, using the preserved incubation-duration preference.
+- Active/inactive animation sessions, previous silk, targets and nests are detached/cleared. No old saved home name is imported. Webby may establish a new nest later through normal desktop refresh/gameplay.
+- Language, Desktop/Overlay, visibility, animation pace and other settings remain unchanged.
+- The original legacy pet_data.json, progress.json and home.json files are never written, renamed or deleted. Webby's stable default ID is retained; discarded pet/egg identities remain available in the pre-reset backup, not in the new active collection.
+
+New Game is collection-wide. A single-pet reset is deliberately not exposed in this phase.
+
+### Backup and transaction safety
+
+Before changing active saves, the service creates `DeskBug/backups/<UTC timestamp>-<UUID>/`. It copies all existing known game saves/preferences (including collection/backup, baseline, legacy files and collection corruption archives) byte-for-byte. `live-state.json` additionally captures validated current in-memory collection state, including progress not yet flushed by normal gameplay. `manifest.json` records schema version, UTC creation time, reason, filename, byte length and SHA-256 for every file. The service reads all files back, checks hashes and validates the live collection **before** modifying any active save. Partial/unverified backup folders are not valid restore sources. Logs, temporary staging files and older backup directories are not game-save inputs and are not recursively copied.
+
+A durable reset_transaction.json journal marks prepared/committed phases. The managed collection, its recovery backup and `game_baseline.json` are replaced atomically per file; the journal makes the multi-file operation recoverable. A normal failure or Ctrl+C rolls back using the verified pre-operation snapshot. If rollback cannot complete, collection autosaves are disabled and the journal remains for startup recovery. PetManager resolves any pending journal before loading/migrating saves. A crash before the durable committed marker restores the previous live state on startup; a crash after it retains the completed reset. A committed leftover journal can be cleaned up without undoing later gameplay.
+
+Both active collection and collection backup are initialized to the fresh/restored state. The baseline is a fallback snapshot established by reset/restore: if both normal collection files later become corrupt, it prevents re-importing obsolete legacy progress. If that baseline is also unreadable, recovery uses a fresh state rather than silently reviving an old playthrough. Higher unsupported collection schemas remain protected from reset/downgrade. Fresh and restored state always pass the existing schema, egg relationship and stat validation; level 0 is never written.
+
+Reset controls are disabled while the confirmation/operation is in progress and when collection writes are frozen. All gameplay replacement and rebinding happens synchronously on the GUI thread, using the existing single overlay. No worker thread, new recurring timer or dependency is introduced. Development and regression tests operate only in temporary profiles; the real user's saves are not reset or opened by tests.
+
+### Restore a backup
+
+1. **Quit DeskBug completely** (tray Quit or Ctrl+Alt+Q). Never restore while a DeskBug process is running.
+2. Use the exact backup folder shown after New Game, or choose a folder under `%LOCALAPPDATA%\DeskBug\backups` containing a complete manifest and live-state.json. Keep the whole folder intact; do not edit snapshot files.
+3. From the project folder, run:
+
+```powershell
+.\.venv\Scripts\python.exe save_tools.py restore "C:\Users\YOUR_NAME\AppData\Local\DeskBug\backups\TIMESTAMP-UUID" --confirm-restore
+```
+
+For a disposable/non-default profile, also pass `--data-dir "C:\path\to\DeskBug-data"`. The CLI refuses to restore without the explicit flag. It validates the source first, makes and validates a new backup of current progress, then uses the same transaction protocol to restore the chosen **whole gameplay collection**, including selected pet and egg links. Current preferences and legacy files remain unchanged. The original on-disk files and preferences remain available inside the snapshot for inspection; the automatic restore uses its live-state collection. Launch main.py again afterward.
+
+Checksum/schema/journal failures stop the operation rather than guessing. Keep the original backup and data directory if storage is failing. Multiple simultaneous DeskBug writers, network/disconnected backup media and external modification of snapshot files are not supported. Backups and diagnostic copies are not automatically deleted; manage their disk usage deliberately. A verified backup protects application-level replacement errors, not against physical loss of the entire disk or deliberate changes to both data and its manifest.
+
+### Validation and changed files
+
+New tests cover complete bilingual key/placeholder coverage, Turkish Unicode, runtime switching across tabs/evolution/egg screens, preserved pet names and preferences, confirmation text layout/default Cancel, cancelled and reentrant reset, fresh stats, complete snapshot validation, restoration/CLI confirmation, selected pet/egg identity, partial writes, interrupted prepared/committed transactions, uncertain write results, Ctrl+C, rollback failures, baseline recovery and stale card/session cleanup. The complete Phase 1–3 regression suite is retained. Tests inject clocks, mock shell enumeration and use temporary save directories.
+
+Created: `localization.py`, `save_operations.py`, `save_tools.py`, `tests/test_localization.py`, `tests/test_new_game.py`. Updated: `state.py`, `progression.py`, `pet_manager.py`, `main.py`, `pet_panel.py`, `pets_panel.py`, `egg_panel.py`, `desktop_layer.py`, and this README. Species identities, graphics, Windows native integration and save schemas did not need a rewrite.
+
+Live Windows verification is still needed for font/layout fit at 125% and 150%, translated tray/menu interaction, confirmed/cancelled New Game on a **disposable profile**, and normal Desktop/Overlay/click-through after reset. Native composition, actual storage hardware failure and OS power loss are not fully established by offscreen/mocked tests. The automated suite does exercise recovery at the corresponding transaction boundaries. No single-pet reset, Phase 3.4, breeding, extra species or pixel-art overhaul was added.

@@ -106,10 +106,12 @@ class DesktopLayer(QObject):
             self.mode = mode
         if not widget.settings.pet_visible:
             widget.hide()
-            self.status = 'Webby is hidden. Simulation continues.'
+            self.status_key='layer.hidden'
+            self.status = 'Your pet is hidden. Simulation continues.'
         elif mode == 'overlay':
             if not widget.isVisible():
                 widget.show()
+            self.status_key='layer.overlay'
             self.status = 'Overlay · visible above application windows.'
         else:
             try:
@@ -122,15 +124,17 @@ class DesktopLayer(QObject):
                     widget.show()
                 if not self.backend.place_desktop(int(widget.winId())):
                     raise RuntimeError('Desktop layer changed during placement')
-                self.status = 'Desktop · application windows cover Webby.'
+                self.status_key='layer.desktop'
+                self.status = 'Desktop · application windows cover your pet.'
             except (OSError, RuntimeError):
                 widget.hide()
+                self.status_key='layer.wait'
                 self.status = 'Desktop unavailable · waiting for Explorer. Overlay is optional.'
         if previous_status != self.status:
             log.info('Rendering layer: %s', self.status)
         panel = getattr(widget, 'pet_panel', None)
         if panel is not None and hasattr(panel, 'layer_status'):
-            panel.layer_status.setText(self.status)
+            panel.i18n.set_text(panel.layer_status,self.status_key)
 
     def stop(self):
         self.timer.stop()
