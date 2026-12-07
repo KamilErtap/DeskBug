@@ -101,6 +101,8 @@ class Progression:
         return False
 
     def evolution_target(self):
+        if self._pet is not None and 'metamorphosis' in self._pet.evolution_state:
+            return ('meta.finished' if self._pet.life_stage=='Butterfly' else 'meta.goal'),None,None
         if self._pet is not None and not SPECIES[self._pet.species].capabilities.specialization:
             target=next(((threshold,name) for threshold,name in SPECIES[self._pet.species].stages if threshold>self.level),None)
             return ('growth.target',target[1],target[0]) if target else ('growth.mature',None,None)
@@ -109,6 +111,9 @@ class Progression:
 
     def evolution_progress(self):
         """XP-based progress to the next stage, without changing the XP curve."""
+        if self._pet is not None and 'metamorphosis' in self._pet.evolution_state:
+            data=self._pet.evolution_state['metamorphosis']
+            return (1 if data['state']=='butterfly' else data['observed_seconds']/data['duration_seconds']),'Metamorphosis'
         if self._pet is not None and not SPECIES[self._pet.species].capabilities.specialization:
             stages=SPECIES[self._pet.species].stages
             target=next(((threshold,name) for threshold,name in stages if threshold>self.level),None)

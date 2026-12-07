@@ -11,6 +11,7 @@ from uuid import uuid4
 from persistence import decode_save, log
 from pet import Pet, WEBBY_ID, WEBBY_ORIGIN
 from eggs import validate_incubation, EGG_SCHEMA_VERSION
+from metamorphosis import FutureLifecycleError
 
 SCHEMA_VERSION = 1
 
@@ -24,7 +25,10 @@ def validate_collection(data):
         raise FutureSchemaError('Collection requires a newer DeskBug version')
     if data['schema_version'] != SCHEMA_VERSION or not isinstance(data.get('pets'),list):
         raise ValueError('Unsupported or invalid collection schema')
-    pets = [Pet.from_record(record) for record in data['pets']]
+    try:
+        pets = [Pet.from_record(record) for record in data['pets']]
+    except FutureLifecycleError as error:
+        raise FutureSchemaError(str(error)) from error
     identifiers = [pet.id for pet in pets]
     if len(set(identifiers)) != len(identifiers):
         raise ValueError('Duplicate pet IDs')

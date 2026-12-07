@@ -40,3 +40,13 @@ def caterpillar_segments(phase,walking=0,sleeping=0,eating=0,frightened=0):
                   +math.sin(index*.7)*5*sleeping
                   +(math.sin(phase*3)*1.5*eating if index==6 else 0))
                  for index in range(7))
+
+
+def advance_motion(x,y,tx,ty,speed,motion='crawl',phase=0):
+    """Flight follows the same target with a small continuous lateral sway."""
+    nx,ny=step_towards(x,y,tx,ty,speed)
+    distance=math.hypot(tx-x,ty-y)
+    if motion=='flight' and distance>4:
+        sway=math.sin(phase*.65)*min(.28,distance/80,speed*.25)
+        nx-=(ty-y)/distance*sway;ny+=(tx-x)/distance*sway
+    return nx,ny

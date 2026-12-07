@@ -46,13 +46,14 @@ Rotating diagnostics live in `deskbug.log` in the same directory (512 KiB, two b
 - `pet_panel.py`: compact management panel and tray.
 - `pets_panel.py`: owned pet cards and active companion selection.
 - `localization.py`: stable English/Turkish UI catalog and runtime text bindings.
+- `metamorphosis.py`, `metamorphosis_panel.py`: same-identity cocoon lifecycle, UTC development and explicit transition UI.
 - `save_operations.py`, `save_tools.py`: verified backups, New Game transactions and offline restore.
 
 No new runtime dependency was added. Prefer small changes and keep simulation calculations independent of Qt where practical. Do not run development tests against real pet saves.
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py eggs.py incubation.py egg_panel.py pets_panel.py localization.py save_operations.py save_tools.py
+.\.venv\Scripts\python.exe -m compileall -q main.py pet_panel.py desktop_icons.py graphics.py behavior.py webs.py state.py progression.py persistence.py evolution.py animation.py desktop_layer.py pet.py pet_manager.py pet_storage.py species.py eggs.py incubation.py egg_panel.py pets_panel.py localization.py save_operations.py save_tools.py metamorphosis.py metamorphosis_panel.py
 ```
 
 Tests isolate saves in temporary directories and use Qt's offscreen platform with mocked desktop icons. They cover progression, malformed saves, settings validation, movement bounds, needs, sleep recovery, duplicate webs, icon removal/rebinding, and rendering. Offscreen rendering may need an explicitly registered system font because the offscreen Windows backend does not discover fonts in some environments.
@@ -368,3 +369,102 @@ New tests cover complete bilingual key/placeholder coverage, Turkish Unicode, ru
 Created: `localization.py`, `save_operations.py`, `save_tools.py`, `tests/test_localization.py`, `tests/test_new_game.py`. Updated: `state.py`, `progression.py`, `pet_manager.py`, `main.py`, `pet_panel.py`, `pets_panel.py`, `egg_panel.py`, `desktop_layer.py`, and this README. Species identities, graphics, Windows native integration and save schemas did not need a rewrite.
 
 Live Windows verification is still needed for font/layout fit at 125% and 150%, translated tray/menu interaction, confirmed/cancelled New Game on a **disposable profile**, and normal Desktop/Overlay/click-through after reset. Native composition, actual storage hardware failure and OS power loss are not fully established by offscreen/mocked tests. The automated suite does exercise recovery at the corresponding transaction boundaries. No single-pet reset, Phase 3.4, breeding, extra species or pixel-art overhaul was added.
+
+
+## Phase 3.4: cocoon and butterfly forms
+
+Continue on `feature/caterpillar`. This section supersedes the earlier phases' deferred metamorphosis policy. Only one desktop creature is still visible. No breeding, new registered insect species, new sprite engine, dependencies or Phase 3.5 features were added.
+
+### Lifecycle and player actions
+
+Select Moss in Pets. The care tab now includes a **Metamorphosis / Dönüşüm** card:
+
+1. **Caterpillar:** normal crawling, care and exploration. Pupation unlocks at level **5** by default.
+2. **Ready to pupate:** the Begin cocoon button becomes available. Nothing transforms automatically. A confirmation explains stationary/offline development and preservation of identity/progression; Cancel is the default.
+3. **Cocoon:** the same pet becomes a stationary chrysalis. Care and needs decay pause, no exploration XP is earned, and no spider silk/nest is painted. The card shows progress and remaining UTC incubation time.
+4. **Ready to emerge:** development is complete but the pet remains a cocoon indefinitely until the player chooses Emerge as a butterfly and explicitly confirms.
+5. **Butterfly:** the same pet unfolds into its new form, gently hovers/flutters between targets, rests, avoids the cursor, eats and sleeps with folded wings. Existing care/exploration XP and needs resume. No new pet is created.
+
+Both transitions are permanent lifecycle steps in the current playthrough; the existing verified backup/restore tool can restore an earlier collection if desired. Beginning or emerging twice, emerging early, transforming Webby or applying an action without explicit confirmation is rejected. If the selected pet changes or New Game replaces it while a confirmation is open, the dialog is cancelled and cannot apply to another pet.
+
+### Identity and species architecture
+
+The persistent species ID remains **caterpillar**, representing Moss's lineage and the original caterpillar egg. `evolution_state.metamorphosis` selects cocoon/butterfly **forms**, not new species records. Pet ID, player name, origin/ownership, egg-to-pet link, level, XP, hunger, energy, happiness, habitat and unrelated evolution/history metadata remain unchanged by the transitions. A butterfly is displayed as Butterfly/Kelebek in owned-pet details while its internal lineage and egg relationship remain stable. Webby retains its existing spider stage/evolution behavior.
+
+`definition_for_pet()` derives renderer, movement profile and capabilities from the stored lifecycle. Stationary behavior is a capability rather than a species-name branch in the desktop loop. Butterfly flight follows existing logical desktop targets with a deterministic phase-driven lateral sway, smooth turning and a visual hover. Cocoon and butterfly use the shared time-based CharacterAnimation and QPainter renderer registry. The window/HWND, click-through flags, DPI conversion, layering modes and timer ownership are unchanged. Form changes detach old animation state; emergence briefly unfolds the wings before ordinary movement. Cached inactive sleep flags are discarded if the form changed while inactive.
+
+### Configuration and time policy
+
+While DeskBug is **closed**, preserve the other settings.json fields and optionally set:
+
+```json
+{
+  "pupation_level": 5,
+  "cocoon_seconds": 300
+}
+```
+
+These are additions to the existing settings object, not a replacement file. Pupation level accepts 1–1000000; cocoon duration accepts 1–2592000 seconds. The default is a development-friendly **five minutes**. The required level is checked when beginning, and each cocoon saves its own duration; changing configuration later does not reset a cocoon already developing. Tests inject clocks and short durations rather than sleeping or changing real settings.
+
+Development uses timezone-aware UTC timestamps. Offline time is calculated on reopening/reviewing the pet; there is no background worker or new lifecycle timer. The existing panel refresh observes development at most once per five seconds while the lifecycle card is visible (plus explicit bind/language/action refreshes). The saved elapsed floor prevents a backward clock change from undoing observed progress; ready/emerged states do not regress. Emergence timestamps are clamped no earlier than pupation if the clock moved backward. Forward clock jumps can complete development; the app uses local wall time and does not contact a trusted time server. Unobserved time during a rollback may not count until the clock catches up, as with eggs.
+
+### Persistence and recovery
+
+The optional `evolution_state.metamorphosis` record has its own schema version 1, state, UTC started_at, fixed duration_seconds, observed_seconds and eventual UTC emerged_at. Existing collections without the record remain valid and are not automatically transformed or rewritten into a cocoon. The collection schema stays version 1. Validation rejects invalid/naive timestamps, non-finite/out-of-range progress, missing/early emergence history and inconsistent completed states. A higher unknown lifecycle schema makes the collection read-only rather than overwriting/downgrading it.
+
+Each transition updates one existing pet record through PetManager and the existing single atomic collection replacement. Normal save failures roll back the mutation, leaving the previous form retryable. A crash after atomic replacement restores the committed form on restart; a crash before it leaves the previous valid snapshot. The existing validated collection backup, exact-byte corrupt-copy preservation, New Game baseline/recovery journal and verified restore command also cover lifecycle records. Collection corruption can roll back the most recent transition to the previous valid backup, but cannot create a second pet. Legacy files remain untouched. Original egg validation continues checking the same lineage and UUID.
+
+Cocoons progress while inactive or closed; they do not need an active desktop renderer. Their ordinary needs remain frozen during the cocoon. Other inactive pets retain the previous frozen-needs policy. Silk remains Webby's session data, hidden in the other forms and rebound on return. The full-game reset removes lifecycle progress along with eggs/other pets; restore recovers it with original identities.
+
+### Changed files and verification
+
+Created: `metamorphosis.py`, `metamorphosis_panel.py`, `tests/test_metamorphosis.py`.
+
+Updated: `pet.py` (derived stages/record validation), `pet_manager.py` (lifecycle service), `pet_storage.py` (future-lifecycle protection), `species.py` (effective forms/profiles), `behavior.py` (pure flight step), `graphics.py` (cocoon/butterfly painters), `main.py` (stationary dispatch/form rebinding), `pet_panel.py` and `pets_panel.py` (lifecycle UI/form details), `progression.py` (lifecycle progress labels), `localization.py` (complete English/Turkish state/actions/dialogs), `state.py` (configuration), `tests/benchmark_animation.py`, and this README.
+
+The full suite passes **161 tests**, including all prior 140 and 21 new tests. Coverage includes eligibility, explicit start/emergence/cancellation, offline time and rollback, identity/stats/ownership and historical metadata preservation, original egg links, repeat/early/invalid transitions, failed writes, interrupted commits, corrupt snapshot and verified restore recovery, unknown schemas, configuration, deterministic flight, all butterfly animation draws, bilingual confirmation/status UI, stationary needs/care freezing, inactive switching, native-mode flags and full-application cocoon/butterfly restore/shutdown. Test profiles and clocks are isolated; no real desktop files or user saves are modified.
+
+No extra recurring timer was added. A cocoon uses the existing 120 ms idle animation interval; butterfly motion uses the existing 30 ms cadence and sleep/rest use the lower-frequency path. In the local 1536×864 offscreen rendering benchmark, 300 frames averaged approximately **0.26 ms CPU per cocoon frame** and **0.31 ms per butterfly frame**. These are local microbenchmarks, not Windows compositor/idle CPU guarantees. Use the existing benchmark command to reproduce on target hardware.
+
+Live Windows verification remains necessary: at 125% (and a spot check at 150%), inspect both languages' lifecycle card/dialog fit; confirm cancel/start, close/reopen during cocoon development, explicitly emerge once, and restart with the same selected Moss and original stats. Switch to Webby and back in both Desktop/Overlay modes, verify exactly one visible creature and hidden/preserved spider silk, test cursor avoidance/sleep, icon click-through, monitor/scaling changes, tray exit and Ctrl+Alt+Q. Rendering/native window APIs and COM/DPI initialization were not changed, but offscreen tests cannot prove actual composition or perceived flutter quality. Validate storage failure behavior only with disposable profiles.
+
+Launch remains:
+
+```powershell
+cd C:\Users\kerta\OneDrive\Desktop\DeskBug
+.\.venv\Scripts\python.exe main.py
+```
+
+
+## Phase 3.5: polished pet collection
+
+The existing **Pets / Dostlar** tab is now a collection with small procedural portraits and a single reusable detail page. Inspect any owned companion without changing the desktop actor; use **Bring to desktop / Masaüstüne getir** to activate it. The detail page shows level/XP, hunger, energy, happiness, active status, Webby's specialization or Moss's lifecycle status and remaining cocoon time. Caterpillar, cocoon and butterfly portraits use the same painter registry as gameplay. Player names remain untranslated and are rendered as plain text.
+
+Expand **Filter and sort / Filtrele ve sırala** for lineage and life-stage/form filters, and acquisition, name, species or descending-level sorting. Caterpillar lineage includes its cocoon and butterfly forms; the form filter distinguishes them. The cocoon group includes ready cocoons; readiness can also be selected separately. Sorting is stable, so equal values retain acquisition order. Name sorting uses Unicode casefold rather than language-specific dictionary collation. Filters/sorts are temporary view preferences and never change the stored pet sequence, IDs or active selection. If an inspected pet disappears from the filtered result, inspection falls back to the visible active pet or first matching pet. No matches shows a translated empty state.
+
+Collection updates use the existing visible-panel refresh, including after hatching, growth, specialization and metamorphosis. The list caches existing cards, portraits rebuild their static pose only when identity/level/form changes, and there is exactly one inspector. No collection animation timer, secondary window, dependency, storage schema or gameplay system was added. Pet activation still uses the existing single-actor switching path; Webby's silk/nest, egg links, saves, localization preferences and native desktop integration are unchanged. Switching failures are shown on both list and detail pages. Current collections are small; very large imported collections create a card per owned pet rather than virtualizing rows.
+
+### Files and validation
+
+Created: `collection_view.py` (pure, non-mutating filters/sorts and observed lifecycle queries), `pet_portrait.py` (static shared-painter portraits), `tests/test_collection.py`.
+
+Updated: `pets_panel.py` (collection/inspector), `localization.py` (English/Turkish collection keys), and this README. Existing uncommitted Phase 3.4 changes remain intact. No model, save format, native API, desktop file integration or startup initialization changes were needed for Phase 3.5.
+
+The regression suite passes **177 tests**: all 161 prior tests plus 16 collection tests. These cover identities/acquisition order and reload, stable non-mutating queries, lineage/stage filters, empty states, inspection versus activation, independent stats/XP, persisted selection, failed selection feedback, hatching/reset refresh, offline readiness/emergence and portrait changes, Unicode/runtime localization, portrait rendering, repeated refresh without new timers/cards/inspectors or disk writes, and single-window activation with Desktop/Overlay click-through flags. Tests and offscreen UI previews use disposable profiles; real user saves are untouched.
+
+Run the full suite:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -q
+```
+
+Offscreen English/Turkish UI checks cannot establish actual Windows composition, font metrics at every display scale, perceived rendering or native input behavior. On Windows 10/11, spot-check the compact collection and expanded filters at 125% scaling (plus 150% if available), open each form's details, switch pets in Desktop and Overlay modes, and verify exactly one creature, hidden/preserved Webby silk, click-through and tray/emergency shutdown. Existing native integration regression tests pass, but no new live Windows acceptance result is claimed.
+
+Launch from the repository:
+
+```powershell
+cd C:\Users\kerta\OneDrive\Desktop\DeskBug
+.\.venv\Scripts\python.exe main.py
+```
+
+No changes are pushed to GitHub. Phase 4 is not implemented.

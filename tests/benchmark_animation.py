@@ -12,8 +12,8 @@ from types import SimpleNamespace
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage, QPainter
 from animation import CharacterAnimation
-from graphics import draw_spider, draw_webs, draw_home, draw_caterpillar
-from species import SPECIES
+from graphics import draw_spider, draw_webs, draw_home, draw_caterpillar, draw_cocoon, draw_butterfly
+from species import SPECIES, definition_for_pet
 
 
 def benchmark():
@@ -58,5 +58,19 @@ def benchmark():
             draw_caterpillar(pet,painter)
         finally:painter.end()
     print(f'Caterpillar, same 1536x864 surface, no silk: {(time.process_time()-start)/300*1000:.2f} ms/frame CPU average (300 frames)')
+
+    for state,renderer in (('cocoon',draw_cocoon),('butterfly',draw_butterfly)):
+        lineage=SimpleNamespace(species='caterpillar',evolution_state={'metamorphosis':{'state':state}})
+        pet.character=CharacterAnimation(5,definition_for_pet(lineage).animation_profile)
+        pet.character.advance(.3,'walking' if state=='butterfly' else 'idle',5)
+        start=time.process_time()
+        for _ in range(300):
+            image.fill(Qt.GlobalColor.transparent)
+            painter=QPainter(image)
+            try:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+                renderer(pet,painter)
+            finally:painter.end()
+        print(f'{state.title()}, same 1536x864 surface: {(time.process_time()-start)/300*1000:.2f} ms/frame CPU average (300 frames)')
 
 if __name__=='__main__':benchmark()

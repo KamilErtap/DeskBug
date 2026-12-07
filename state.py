@@ -1,6 +1,7 @@
 """UI-independent needs and presentation preferences."""
 from dataclasses import dataclass, asdict
 from eggs import DEFAULT_INCUBATION_SECONDS
+from metamorphosis import DEFAULT_PUPATION_LEVEL, DEFAULT_COCOON_SECONDS
 from persistence import data_directory, read_json, write_json
 
 def bounded(value, default, low=0, high=100):
@@ -35,6 +36,8 @@ class Settings:
     rendering_mode: str = "desktop"
     starter_incubation_seconds: int = DEFAULT_INCUBATION_SECONDS
     language: str = "en"
+    pupation_level: int = DEFAULT_PUPATION_LEVEL
+    cocoon_seconds: int = DEFAULT_COCOON_SECONDS
 
     @classmethod
     def load(cls, path=None):
@@ -44,7 +47,9 @@ class Settings:
                    data.get('pet_visible') if isinstance(data.get('pet_visible'), bool) else True,
                    data.get('rendering_mode') if data.get('rendering_mode') in ('desktop', 'overlay') else 'desktop',
                    bounded(data.get('starter_incubation_seconds'),DEFAULT_INCUBATION_SECONDS,1,604800),
-                   data.get('language') if data.get('language') in ('en','tr') else 'en')
+                   data.get('language') if data.get('language') in ('en','tr') else 'en',
+                   bounded(data.get('pupation_level'),DEFAULT_PUPATION_LEVEL,1,1000000),
+                   bounded(data.get('cocoon_seconds'),DEFAULT_COCOON_SECONDS,1,2592000))
 
     def save(self, path=None):
         return write_json(path or data_directory() / 'settings.json', asdict(self))

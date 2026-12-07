@@ -101,7 +101,63 @@ MESSAGES={
  'newgame.success':('New game ready. Verified backup: {path}','Yeni oyun hazır. Doğrulanmış yedek: {path}'),
  'newgame.error':('New Game could not complete. Progress is preserved or protected for recovery on restart. Check the log before retrying.','Yeni Oyun tamamlanamadı. İlerleme korundu veya yeniden başlatmada kurtarılmak üzere güvenceye alındı. Yeniden denemeden önce günlüğü kontrol et.'),
 }
-STAGES={'Baby':'baby','Juvenile':'juvenile','Adult':'adult','Young':'young','Growing':'growing','Mature':'mature','Unknown':'unknown'}
+MESSAGES.update({
+ 'meta.developing':('Developing in the cocoon','Kozada gelişiyor'),
+ 'meta.title':('Metamorphosis','Dönüşüm'),
+ 'meta.caterpillar':('Caterpillar','Tırtıl'),
+ 'meta.ready_to_pupate':('Ready to pupate','Kozaya girmeye hazır'),
+ 'meta.cocoon':('Cocoon','Koza'),
+ 'meta.ready_to_emerge':('Ready to emerge','Çıkmaya hazır'),
+ 'meta.butterfly':('Butterfly','Kelebek'),
+ 'meta.requirement':('Pupation unlocks at level {level}.','Kozaya girme {level}. seviyede açılır.'),
+ 'meta.start':('Begin cocoon','Kozaya gir'),
+ 'meta.emerge':('Emerge as a butterfly','Kelebek olarak çık'),
+ 'meta.remaining':('{minutes}m {seconds:02d}s remaining · develops while closed','{minutes} dk {seconds:02d} sn kaldı · kapalıyken de gelişir'),
+ 'meta.ready':('Development is complete. Emerge when you choose.','Gelişim tamamlandı. Hazır olduğunda çıkmayı seç.'),
+ 'meta.complete':('Same companion, a new form. Identity and progress are preserved.','Aynı dost, yeni bir biçim. Kimliği ve ilerlemesi korunur.'),
+ 'meta.goal':('Cocoon development','Koza gelişimi'),
+ 'meta.finished':('Butterfly form reached','Kelebek biçimine ulaşıldı'),
+ 'meta.start.title':('Begin metamorphosis?','Dönüşüm başlasın mı?'),
+ 'meta.start.explain':('{name} will become a stationary cocoon. Development takes {minutes} minutes and continues while DeskBug is closed. Needs are paused. Identity, name and progression stay unchanged. You will explicitly choose when to emerge.','{name} hareketsiz bir kozaya girecek. Gelişim {minutes} dakika sürer ve DeskBug kapalıyken de devam eder. İhtiyaçlar duraklatılır. Kimliği, adı ve ilerlemesi korunur. Ne zaman çıkacağına sen karar vereceksin.'),
+ 'meta.emerge.title':('Let your butterfly emerge?','Kelebeğin çıksın mı?'),
+ 'meta.emerge.explain':('{name} will emerge as a butterfly, keeping the same ID, name, level, XP and needs. This is a permanent lifecycle transition, not a new pet.','{name} aynı kimliği, adı, seviyesi, XP ve ihtiyaçları korunarak kelebeğe dönüşecek. Bu, yeni bir dost değil, kalıcı bir yaşam döngüsü geçişidir.'),
+ 'meta.started':('{name} is safe in a cocoon. Development continues while you’re away.','{name} kozasında güvende. Sen yokken de gelişimi sürer.'),
+ 'meta.emerged':('{name} has emerged as a butterfly!','{name} bir kelebek olarak çıktı!'),
+ 'meta.error':('Transition could not be saved. Your companion is preserved; check the log and retry.','Geçiş kaydedilemedi. Dostun korunuyor; günlüğü kontrol edip yeniden dene.'),
+ 'meta.readonly':('This collection is read-only; lifecycle actions are unavailable.','Bu koleksiyon salt okunur; dönüşüm işlemleri kullanılamıyor.'),
+})
+MESSAGES.update({'stage.cocoon':MESSAGES['meta.cocoon'],'stage.ready_to_emerge':MESSAGES['meta.ready_to_emerge'],'stage.butterfly':MESSAGES['meta.butterfly']})
+MESSAGES.update({
+ 'collection.controls':('Filter and sort','Filtrele ve sırala'),
+ 'collection.controls.active':('Filter and sort · applied','Filtrele ve sırala · uygulandı'),
+ 'collection.title':('Pet Collection','Dost Koleksiyonu'),
+ 'collection.intro':('Inspect a companion or choose who explores your desktop.','Bir dostunu incele veya masaüstünü kimin keşfedeceğini seç.'),
+ 'collection.species':('Lineage','Köken'),
+ 'collection.stage':('Life stage / form','Yaşam evresi / biçim'),
+ 'collection.all':('All','Tümü'),
+ 'collection.sort':('Sort by','Sıralama'),
+ 'collection.sort.acquisition':('Acquisition order','Edinilme sırası'),
+ 'collection.sort.name':('Name','Ad'),
+ 'collection.sort.species':('Species / lineage','Tür / köken'),
+ 'collection.sort.level':('Level · highest first','Seviye · yüksekten düşüğe'),
+ 'collection.inspect':('Inspect','İncele'),
+ 'collection.back':('Back to collection','Koleksiyona dön'),
+ 'collection.active':('ACTIVE','ETKİN'),
+ 'collection.empty':('No companions in this collection.','Bu koleksiyonda henüz dost yok.'),
+ 'collection.no_match':('No companions match these filters. Try All to see your collection.','Bu filtrelere uyan dost yok. Koleksiyonunu görmek için Tümü seçeneğini dene.'),
+ 'collection.count':('{visible} of {total} companions','{total} dosttan {visible} tanesi'),
+ 'collection.portrait.empty':('Pet portrait','Dost portresi'),
+ 'collection.portrait':('{name} · {form} portrait','{name} · {form} portresi'),
+ 'collection.hunger':('Hunger','Açlık'),
+ 'collection.need':('{label} · {value}/100','{label} · {value}/100'),
+ 'collection.lineage':('Lineage: {species}','Köken: {species}'),
+ 'collection.specialization':('Path: {path}','Yol: {path}'),
+ 'collection.no_path':('No specialization selected.','Henüz uzmanlık seçilmedi.'),
+ 'collection.path_level':('Specialization available at level 10.','Uzmanlık 10. seviyede açılır.'),
+ 'collection.larvae':('Crawling caterpillars','Sürünen tırtıllar'),
+ 'collection.cocoons':('Cocoons · including ready','Kozalar · hazır olanlar dahil'),
+})
+STAGES={'Baby':'baby','Juvenile':'juvenile','Adult':'adult','Young':'young','Growing':'growing','Mature':'mature','Unknown':'unknown','Cocoon':'cocoon','Ready to emerge':'ready_to_emerge','Butterfly':'butterfly'}
 
 class Translator(QObject):
     changed=Signal()
@@ -115,6 +171,8 @@ class Translator(QObject):
     def goal(self,progression):
         key,stage,level=progression.evolution_target()
         return self.text(key,stage=self.stage(stage),level=level) if stage is not None else self.text(key)
+    def pet_species(self,pet):
+        return self.text('meta.butterfly') if pet.evolution_state.get('metamorphosis',{}).get('state')=='butterfly' else self.species(pet.species)
     def set_language(self,language):
         if language not in ('en','tr'):raise ValueError('Unsupported language')
         if language==self.language:return

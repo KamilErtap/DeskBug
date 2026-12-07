@@ -189,3 +189,66 @@ def draw_caterpillar(self,painter):
 
 
 RENDERERS={'spider':draw_spider,'caterpillar':draw_caterpillar}
+
+
+def draw_cocoon(self,painter):
+    painter.save()
+    try:
+        painter.translate(self.x,self.y)
+        breath=math.sin(self.character.phase*.35)*.012
+        painter.scale(1+breath,1-breath)
+        painter.setPen(QPen(QColor(190,199,166,130),.8))
+        painter.drawLine(QPointF(0,-25),QPointF(0,-15))
+        gradient=QRadialGradient(-4,-6,27)
+        gradient.setColorAt(0,QColor('#c5cf9d'));gradient.setColorAt(1,QColor('#657956'))
+        painter.setBrush(gradient);painter.setPen(QPen(QColor('#a4b585'),.8))
+        path=QPainterPath(QPointF(0,-16))
+        path.cubicTo(-13,-10,-11,12,0,19)
+        path.cubicTo(11,12,13,-10,0,-16)
+        painter.drawPath(path)
+        painter.setBrush(Qt.BrushStyle.NoBrush);painter.setPen(QPen(QColor(217,222,181,110),.75))
+        for y in (-9,-3,3,9):
+            seam=QPainterPath(QPointF(-7,y));seam.quadTo(QPointF(0,y+6),QPointF(7,y));painter.drawPath(seam)
+    finally:painter.restore()
+
+
+def draw_butterfly(self,painter):
+    c=self.character;w=c.weights;phase=c.phase
+    sleep=w['sleeping'];moving=w['walking']+w['frightened']*.5
+    hover=math.sin(phase*.35)*(1-sleep)*(1+moving)
+    flutter=(.45+.55*abs(math.sin(phase*1.5)))*(1-sleep)
+    spread=3+18*flutter*(.45+.55*min(1,moving+w['waking']+.25))
+    painter.save()
+    try:
+        painter.translate(self.x,self.y+hover)
+        painter.rotate(self.heading+90)
+        for side in (-1,1):
+            painter.save();painter.scale(side,1)
+            gradient=QRadialGradient(8,-8,25)
+            gradient.setColorAt(0,QColor('#d6c3a3'));gradient.setColorAt(.65,QColor('#b49ac2'));gradient.setColorAt(1,QColor('#655678'))
+            painter.setBrush(gradient);painter.setPen(QPen(QColor('#a994b4'),.7))
+            wing=QPainterPath(QPointF(1,-3))
+            wing.cubicTo(spread,-29,spread*1.4,-5,4,5)
+            wing.cubicTo(spread*1.2,24,spread*.35,22,1,5)
+            painter.drawPath(wing)
+            painter.setPen(QPen(QColor(231,214,190,120),.6))
+            painter.drawLine(QPointF(3,0),QPointF(spread*.8,-10))
+            painter.drawLine(QPointF(3,4),QPointF(spread*.65,13))
+            painter.setPen(Qt.PenStyle.NoPen);painter.setBrush(QColor('#dfd2af'))
+            painter.drawEllipse(QRectF(spread*.7-1,-12,2.5,3))
+            painter.restore()
+        painter.setPen(QPen(QColor('#84936c'),.7));painter.setBrush(QColor('#91a87b'))
+        painter.drawEllipse(QRectF(-2.5,-7,5,20));painter.drawEllipse(QRectF(-4,-11,8,8))
+        painter.setPen(QPen(QColor('#c9c9ab'),.8))
+        for side in (-1,1):
+            painter.drawLine(QPointF(side*1.5,-9),QPointF(side*5,-16))
+        painter.setPen(Qt.PenStyle.NoPen)
+        for x in (-2,2):
+            painter.setBrush(QColor('#f1e9d8'));painter.drawEllipse(QRectF(x-1.2,-8,2.4,max(.35,3*(1-sleep))))
+            painter.setBrush(QColor('#353340'));painter.drawEllipse(QRectF(x-.55,-7.5,1.1,max(.2,1.8*(1-sleep))))
+        if w['eating']>.05:
+            painter.setPen(QPen(QColor(180,161,134,round(230*w['eating'])),1))
+            painter.drawArc(QRectF(-3,-18,6,7),0,240*16)
+    finally:painter.restore()
+
+RENDERERS.update(cocoon=draw_cocoon,butterfly=draw_butterfly)

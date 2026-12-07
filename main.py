@@ -9,7 +9,7 @@ import signal
 import ctypes
 import time
 from animation import CharacterAnimation
-from species import SPECIES
+from species import SPECIES, definition_for_pet
 from desktop_layer import DesktopLayer, default_backend
 
 from PySide6.QtWidgets import QApplication, QWidget
@@ -22,7 +22,7 @@ from progression import Progression
 from persistence import data_directory, configure_logging, close_logging, log
 from state import Settings
 from pet_manager import PetManager, PetNeeds
-from behavior import turn_towards, step_towards, movement_speed, pause_probability, exploration_reward
+from behavior import turn_towards, step_towards, movement_speed, pause_probability, exploration_reward, advance_motion
 from webs import connect_web
 from graphics import draw_webs, draw_home, draw_spider, RENDERERS
 
@@ -61,9 +61,9 @@ class Spider(QWidget):
         self.settings = Settings.load()
         self.pet_manager = PetManager()
         selected=self.pet_manager.selected_pet
-        definition=SPECIES.get(selected.species)
+        definition=definition_for_pet(selected)
         self.pet=selected if definition and definition.desktop_ready and definition.capabilities.renderer in RENDERERS else self.pet_manager.default_pet
-        self.definition=SPECIES[self.pet.species]
+        self.definition=definition_for_pet(self.pet)
         self._pet_sessions={}
         self.state = PetNeeds(self.pet, self.pet_manager.save)
         self.heading = -90.0
@@ -109,7 +109,7 @@ class Spider(QWidget):
         """One QWidget/timer. Persist selection before rebinding live references."""
         pet=self.pet_manager.get(pet_id)
         if pet is None:raise KeyError(pet_id)
-        definition=SPECIES.get(pet.species)
+        definition=definition_for_pet(pet)
         if not definition or not definition.desktop_ready or definition.capabilities.renderer not in RENDERERS:
             raise ValueError('This species is not available on the desktop yet')
         if pet.id==self.pet.id:return
@@ -122,13 +122,18 @@ class Spider(QWidget):
             fields=('x','y','target_x','target_y','heading','rest_frames','scared_frames',
                     'last_anchor','web_edges','current_icon','sleeping','sleep_requested','sleep_frames')
             self._pet_sessions[self.pet.id]={key:getattr(self,key) for key in fields}
+            self._pet_sessions[self.pet.id]['form']=self.definition.capabilities.renderer
             self.pet=pet;self.definition=definition
             self.state=PetNeeds(pet,self.pet_manager.save)
             self.progression=Progression(pet=pet,save_callback=self.pet_manager.save)
             self.character=next_character  # Old one-shot animation has no timer and is detached.
             session=self._pet_sessions.get(pet.id)
             if session:
-                for key,value in session.items():setattr(self,key,value)
+                for key,value in session.items():
+                    if key!='form':setattr(self,key,value)
+                if session.get('form')!=self.definition.capabilities.renderer:
+                    self.sleeping=self.sleep_requested=False
+                    self.rest_frames=self.scared_frames=self.sleep_frames=0
             else:
                 self.rest_frames=self.scared_frames=self.sleep_frames=0
                 self.sleeping=self.sleep_requested=False
@@ -139,11 +144,28 @@ class Spider(QWidget):
             # Refresh/rebind saved anchor names against current icon coordinates.
             self.refresh_environment()
             self._animation_time=time.monotonic()
+            if self.definition.capabilities.stationary:
+                self.sleeping=self.sleep_requested=False
+                self.scared_frames=self.rest_frames=0
             if self.sleeping:self.character.advance(.3,'sleeping',self.progression.level)
             if hasattr(self,'pet_panel'):self.pet_panel.bind_active_pet()
             self.update()
         finally:
             if was_running:self.timer.start((120 if self.sleeping else 30) if self.pet.id==pet_id else previous_interval)
+
+    def refresh_form(self, *, emerging=False):
+        """Rebind only the form, never pet identity, stats, HWND or timers."""
+        self.definition=definition_for_pet(self.pet)
+        self.character=CharacterAnimation(self.pet.level,self.definition.animation_profile)
+        self.sleeping=self.sleep_requested=False
+        self.rest_frames=self.scared_frames=self.sleep_frames=0
+        self._animation_time=time.monotonic()
+        if emerging:
+            self.character.advance(.5,'sleeping',self.pet.level)
+            self.character.advance(0,'idle',self.pet.level)
+            self.character.trigger('celebrating')
+        if hasattr(self,'pet_panel'):self.pet_panel.bind_active_pet()
+        self.update()
 
     def new_game(self, *, confirmed=False):
         from save_operations import SaveOperations
@@ -152,7 +174,7 @@ class Spider(QWidget):
         try:
             backup=SaveOperations(self.pet_manager).new_game(confirmed=True)
             self._pet_sessions.clear()
-            self.pet=self.pet_manager.default_pet;self.definition=SPECIES[self.pet.species]
+            self.pet=self.pet_manager.default_pet;self.definition=definition_for_pet(self.pet)
             self.state=PetNeeds(self.pet,self.pet_manager.save)
             self.progression=Progression(pet=self.pet,save_callback=self.pet_manager.save)
             self.character=CharacterAnimation(1,self.definition.animation_profile)
@@ -332,6 +354,11 @@ class Spider(QWidget):
         now = time.monotonic()
         elapsed = max(0, now - self._animation_time)
         self._animation_time = now
+        if self.definition.capabilities.stationary:
+            self.timer.setInterval(120)
+            self.character.advance(elapsed,'idle',self.progression.level,self.settings.animation_speed/100)
+            self.update()
+            return
         old_x, old_y = self.x, self.y
         if self.character.pauses_movement and not self.sleeping:
             # Continue detecting fright; one-shot poses never suppress avoidance.
@@ -475,7 +502,7 @@ class Spider(QWidget):
 
             self.heading = turn_towards(self.heading, math.degrees(math.atan2(dy, dx)), profile.turn_blend)
             old_x,old_y=self.x,self.y
-            self.x, self.y = step_towards(self.x, self.y, self.target_x, self.target_y, current_speed * motion_scale)
+            self.x, self.y = advance_motion(self.x,self.y,self.target_x,self.target_y,current_speed*motion_scale,self.definition.capabilities.motion,self.character.phase)
             self.record_exploration(math.hypot(self.x-old_x,self.y-old_y))
 
 

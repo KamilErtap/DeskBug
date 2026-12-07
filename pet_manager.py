@@ -5,6 +5,7 @@ from persistence import data_directory, read_json
 from state import bounded, Settings
 from eggs import utc_now, validate_incubation
 from incubation import EggNursery
+from metamorphosis import Metamorphosis
 from pet import Pet, WEBBY_ID, WEBBY_ORIGIN
 from pet_storage import PetCollectionStore, SCHEMA_VERSION
 
@@ -22,6 +23,8 @@ class PetManager:
         self._apply_collection(data)
         duration=Settings.load(self.directory/'settings.json').starter_incubation_seconds if incubation_seconds is None else incubation_seconds
         self.nursery=EggNursery(self,clock,duration)
+        configuration=Settings.load(self.directory/'settings.json')
+        self.metamorphosis=Metamorphosis(self,clock,configuration.pupation_level,configuration.cocoon_seconds)
         # Persist migration/recovery once, never re-import over a valid collection.
         if self.store.status not in ('loaded','future-schema'):
             self.save()

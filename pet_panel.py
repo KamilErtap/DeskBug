@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 from PySide6.QtCore import Qt, QTimer, QPropertyAnimation, QEasingCurve
 from state import PetState, Settings
 from localization import Translator
+from metamorphosis_panel import MetamorphosisPanel,LifecycleDialog
 from persistence import log
 from egg_panel import EggsPanel
 from pets_panel import PetsPanel
@@ -59,6 +60,7 @@ class PetPanel(QWidget):
                 border-radius: 8px;
                 padding: 9px;
             }
+            QPushButton:disabled { color: #8b8193; background: #27222d; border-color: #39313f; }
             QPushButton:pressed {
                 background-color: #61506d;
             }
@@ -172,9 +174,12 @@ class PetPanel(QWidget):
 
         buttons = QHBoxLayout()
 
-        feed_button = self.i18n.button('feed')
-        sleep_button = self.i18n.button('rest')
-        love_button = self.i18n.button('pet')
+        self.meta_panel=MetamorphosisPanel(self)
+        layout.addWidget(self.meta_panel)
+
+        feed_button = self.feed_button = self.i18n.button('feed')
+        sleep_button = self.sleep_button = self.i18n.button('rest')
+        love_button = self.love_button = self.i18n.button('pet')
 
         buttons.addWidget(feed_button)
         buttons.addWidget(sleep_button)
@@ -349,6 +354,7 @@ class PetPanel(QWidget):
         if self.spider is None:return
         for animation in self.bar_animations.values():animation.stop()
         for dialog in self.findChildren(EvolutionDialog):dialog.reject()
+        for dialog in self.findChildren(LifecycleDialog):dialog.reject()
         self.state=self.spider.state
         self.progression=self.spider.progression
         self._displayed_level=None
@@ -361,7 +367,7 @@ class PetPanel(QWidget):
         self.specialization_button.setVisible(self.spider.definition.capabilities.specialization)
         self.web_toggle.setEnabled(self.spider.definition.capabilities.builds_silk)
         self.i18n.bind(self.web_toggle,'silk.tip','setToolTip')
-        self.set_message('exploring',name=pet.name)
+        self.set_message(('meta.ready' if pet.evolution_state.get('metamorphosis',{}).get('state')=='ready_to_emerge' else 'meta.started') if self.spider.definition.capabilities.stationary else 'exploring',name=pet.name)
         for bar,value in ((self.food_bar,self.food),(self.energy_bar,self.energy),(self.happiness_bar,self.happiness)):bar.setValue(value)
         self.update_bars();self.update_progression()
         self.needs_timer.start(60000)
@@ -369,6 +375,8 @@ class PetPanel(QWidget):
             self.spider.tray.setToolTip('DeskBug - '+pet.name)
             self.i18n.set_text(self.spider.tray.open_action,'visit',name=pet.name)
         self.pets_panel.refresh()
+        self.meta_panel.refresh(force=True)
+        for button in (self.feed_button,self.sleep_button,self.love_button):button.setEnabled(not self.spider.definition.capabilities.stationary)
         self._webby_content.layout().invalidate()
         self._webby_panel_height=self._webby_content.sizeHint().height()+36
         if self.tabs.currentIndex()==0:self._resize_for_tab(0)
@@ -378,6 +386,7 @@ class PetPanel(QWidget):
         self.update_progression()
 
     def update_progression(self):
+        if hasattr(self,'meta_panel'):self.meta_panel.refresh()
         if hasattr(self,'pets_panel') and self.pets_panel.isVisible():self.pets_panel.refresh()
         if self.progression is None:
             self.i18n.set_text(self.level_label,'level',level=1,stage=self.i18n.stage('Baby'))
@@ -440,6 +449,7 @@ class PetPanel(QWidget):
         self.xp_timer.stop()
         for animation in self.bar_animations.values():
             animation.stop()
+        for dialog in self.findChildren(LifecycleDialog):dialog.reject()
         for dialog in self.findChildren(EvolutionDialog):
             dialog.reject()
             dialog.deleteLater()
@@ -472,6 +482,7 @@ class PetPanel(QWidget):
         self.save_state()
 
     def feed(self):
+        if self.spider and self.spider.definition.capabilities.stationary:return
         previous=self.food
         self.food = min(100, self.food + 20)
         self.set_message('fed')
@@ -481,12 +492,14 @@ class PetPanel(QWidget):
         self.update_bars()
 
     def sleep(self):
+        if self.spider and self.spider.definition.capabilities.stationary:return
         if self.spider:
             self.spider.request_sleep()
         else:
             self.set_message('resting')
 
     def love(self):
+        if self.spider and self.spider.definition.capabilities.stationary:return
         previous=self.happiness
         self.happiness = min(
             100, self.happiness + 15
@@ -496,6 +509,7 @@ class PetPanel(QWidget):
         self.update_bars()
 
     def update_needs(self):
+        if self.spider and self.spider.definition.capabilities.stationary:return
         self.state.decay()
         self.update_bars()
 

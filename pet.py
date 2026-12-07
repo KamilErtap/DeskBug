@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 from species import SPECIES
+from metamorphosis import validate_metamorphosis
 
 WEBBY_ID = str(uuid5(NAMESPACE_URL, 'deskbug:legacy:webby'))
 WEBBY_ORIGIN = 'legacy:webby'
@@ -29,6 +30,9 @@ class Pet:
 
     @property
     def life_stage(self):
+        lifecycle=self.evolution_state.get('metamorphosis')
+        if lifecycle:
+            return {'cocoon':'Cocoon','ready_to_emerge':'Ready to emerge','butterfly':'Butterfly'}[lifecycle['state']]
         definition = SPECIES.get(self.species)
         return definition.life_stage(self.level) if definition else 'Unknown'
 
@@ -54,6 +58,7 @@ class Pet:
                     raise ValueError(f'Invalid pet {key}')
             if not isinstance(data.get('evolution_state'),dict) or not isinstance(data.get('habitat'),dict):
                 raise ValueError('Invalid evolution or habitat')
+            validate_metamorphosis(data['species'],data['evolution_state'])
             if data.get('origin') is not None and not isinstance(data['origin'],str):
                 raise ValueError('Invalid origin')
             known = ('id','species','name','hunger','energy','happiness','level','xp','evolution_state','habitat','origin')
